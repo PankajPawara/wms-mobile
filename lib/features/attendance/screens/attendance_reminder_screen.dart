@@ -176,7 +176,7 @@ class _AttendanceReminderScreenState extends ConsumerState<AttendanceReminderScr
                     value: _repeatMode,
                     underline: const SizedBox.shrink(),
                     items: const [
-                      DropdownMenuItem(value: 'working_days', child: Text('Working Days (Mon–Sat)')),
+                      DropdownMenuItem(value: 'working_days', child: Text('Mon – Sat')),
                       DropdownMenuItem(value: 'daily', child: Text('Daily')),
                       DropdownMenuItem(value: 'selected_days', child: Text('Selected Days')),
                     ],

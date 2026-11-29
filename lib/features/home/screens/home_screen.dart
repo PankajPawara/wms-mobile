@@ -83,60 +83,130 @@ class _WelcomeHeaderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.primary, AppColors.primaryMid],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.25),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: AppColors.primary.withValues(alpha: 0.28),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Welcome back,',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.8),
-                    fontSize: 13,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Stack(
+          children: [
+            // Base deep-to-vibrant purple hero gradient
+            const Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      Color(0xFF4C1D95),
+                      Color(0xFF6D28D9),
+                      Color(0xFF8B5CF6),
+                    ],
+                    stops: [0.0, 0.55, 1.0],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  name,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  employeeId.isNotEmpty ? '${_roleLabel(role)} • $employeeId' : _roleLabel(role),
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.9),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
-        ],
+            // Large subtle angled Honda wing watermark sweeping across the center-right
+            Positioned(
+              right: 52,
+              bottom: -26,
+              child: IgnorePointer(
+                child: Opacity(
+                  opacity: 0.10,
+                  child: Transform.rotate(
+                    angle: -0.18,
+                    child: Image.asset(
+                      'assets/images/honda_logo.png',
+                      width: 210,
+                      color: Colors.white,
+                      colorBlendMode: BlendMode.srcIn,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // Frosted lavender-white radial spotlight on the right behind the Honda emblem
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0.76, -0.02),
+                    radius: 0.92,
+                    colors: [
+                      const Color(0xFFFDFBFF).withValues(alpha: 0.97),
+                      const Color(0xFFF3E8FF).withValues(alpha: 0.86),
+                      const Color(0xFFC4B5FD).withValues(alpha: 0.28),
+                      Colors.transparent,
+                    ],
+                    stops: const [0.0, 0.34, 0.62, 1.0],
+                  ),
+                ),
+              ),
+            ),
+            // Foreground user details on left + crisp red Honda emblem on right
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 18, 20),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Welcome back,',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.86),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          name,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          employeeId.isNotEmpty ? '${_roleLabel(role)} • $employeeId' : _roleLabel(role),
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.92),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Image.asset(
+                    'assets/images/honda_logo.png',
+                    width: 96,
+                    fit: BoxFit.contain,
+                    semanticLabel: 'Honda Logo',
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
