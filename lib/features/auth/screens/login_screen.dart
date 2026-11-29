@@ -97,7 +97,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             id: (saved['requestId'] ?? 'approved').hashCode,
             title: status['title']?.toString() ?? 'Password Reset Approved',
             body: status['message']?.toString() ??
-                'Your password was reset to temporary default. Sign in to set a new password.',
+                'Your password was reset to temporary default (Pass@1234). Sign in to set a new password.',
             routePayload: '/login',
           );
         }

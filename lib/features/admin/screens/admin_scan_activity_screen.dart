@@ -13,7 +13,8 @@ class AdminScanActivityScreen extends ConsumerStatefulWidget {
   ConsumerState<AdminScanActivityScreen> createState() => _AdminScanActivityScreenState();
 }
 
-class _AdminScanActivityScreenState extends ConsumerState<AdminScanActivityScreen> {
+class _AdminScanActivityScreenState extends ConsumerState<AdminScanActivityScreen>
+    with WidgetsBindingObserver {
   bool _loading = true;
   String? _infoBanner;
   Map<String, dynamic> _report = const {};
@@ -22,6 +23,7 @@ class _AdminScanActivityScreenState extends ConsumerState<AdminScanActivityScree
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final period = currentIstPeriod();
     final cached = ref.read(adminScanActivityCacheProvider);
     if (cached != null && cached.dayKey == period.dayKey && cached.monthKey == period.monthKey) {
@@ -35,6 +37,24 @@ class _AdminScanActivityScreenState extends ConsumerState<AdminScanActivityScree
     } else {
       _loadData();
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      final period = currentIstPeriod();
+      final cached = ref.read(adminScanActivityCacheProvider);
+      if (cached == null || cached.dayKey != period.dayKey || cached.monthKey != period.monthKey) {
+        checkAndSyncPeriodRollover(ref);
+        _loadData();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   Future<void> _loadData({bool silent = false}) async {

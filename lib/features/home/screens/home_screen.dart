@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,12 +12,44 @@ import '../../../shared/utils/communication_styles.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../settings/repositories/inventory_repository.dart';
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    WidgetsBinding.instance.addPostFrameCallback((_) => checkAndSyncPeriodRollover(ref));
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObserver {
+  Timer? _rolloverTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _rolloverTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) checkAndSyncPeriodRollover(ref);
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      checkAndSyncPeriodRollover(ref);
+    }
+  }
+
+  @override
+  void dispose() {
+    _rolloverTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) checkAndSyncPeriodRollover(ref);
+    });
     final auth = ref.watch(authNotifierProvider);
     final user = auth.user;
     final isAdmin = user?.isAdminOrAbove ?? false;
