@@ -11,15 +11,19 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'shared/utils/local_notification_helper.dart';
+import 'features/attendance/services/attendance_reminder_service.dart';
 
 void Function(String payload)? _onLocalNotificationTap;
 String? _pendingLaunchPayload;
 
 @pragma('vm:entry-point')
-void _notificationTapBackground(NotificationResponse response) {
-  final payload = response.payload;
-  if (payload != null && payload.startsWith('/')) {
-    _pendingLaunchPayload = payload;
+Future<void> _notificationTapBackground(NotificationResponse response) async {
+  final route = await AttendanceReminderService.handleAlarmNotificationResponse(
+    response,
+    initializeInBackground: true,
+  );
+  if (route != null && route.startsWith('/')) {
+    _pendingLaunchPayload = route;
   }
 }
 
@@ -70,13 +74,13 @@ Future<void> _setupFirebase() async {
   
   await flutterLocalNotificationsPlugin.initialize(
     initializationSettings,
-    onDidReceiveNotificationResponse: (NotificationResponse response) {
-      final payload = response.payload;
-      if (payload != null && payload.startsWith('/')) {
+    onDidReceiveNotificationResponse: (NotificationResponse response) async {
+      final route = await AttendanceReminderService.handleAlarmNotificationResponse(response);
+      if (route != null && route.startsWith('/')) {
         if (_onLocalNotificationTap != null) {
-          _onLocalNotificationTap!(payload);
+          _onLocalNotificationTap!(route);
         } else {
-          _pendingLaunchPayload = payload;
+          _pendingLaunchPayload = route;
         }
       }
     },
@@ -84,12 +88,16 @@ Future<void> _setupFirebase() async {
   );
 
   final launchDetails = await flutterLocalNotificationsPlugin.getNotificationAppLaunchDetails();
-  if (launchDetails?.didNotificationLaunchApp == true) {
-    final payload = launchDetails?.notificationResponse?.payload;
-    if (payload != null && payload.startsWith('/')) {
-      _pendingLaunchPayload = payload;
+  if (launchDetails?.didNotificationLaunchApp == true && launchDetails?.notificationResponse != null) {
+    final route = await AttendanceReminderService.handleAlarmNotificationResponse(
+      launchDetails!.notificationResponse!,
+    );
+    if (route != null && route.startsWith('/')) {
+      _pendingLaunchPayload = route;
     }
   }
+
+  await AttendanceReminderService.ensureAlarmChannel();
 
   const AndroidNotificationChannel channel = AndroidNotificationChannel(
     'inventory_updates_channel_v2', // id

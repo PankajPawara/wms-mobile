@@ -19,11 +19,20 @@ class _AttendanceReminderScreenState extends ConsumerState<AttendanceReminderScr
   TimeOfDay _time = const TimeOfDay(hour: 9, minute: 0);
   String _repeatMode = 'working_days';
   Set<int> _selectedDays = {1, 2, 3, 4, 5, 6}; // Mon..Sat
+  bool _exactAlarmAllowed = true;
 
   @override
   void initState() {
     super.initState();
     _loadPrefs();
+    _checkExactAlarmStatus();
+  }
+
+  Future<void> _checkExactAlarmStatus() async {
+    final allowed = await AttendanceReminderService.canScheduleExactAlarms();
+    if (mounted) {
+      setState(() => _exactAlarmAllowed = allowed);
+    }
   }
 
   Future<void> _loadPrefs() async {
@@ -55,12 +64,13 @@ class _AttendanceReminderScreenState extends ConsumerState<AttendanceReminderScr
       if (!granted && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Notification permission is required to deliver attendance reminders.'),
+            content: Text('Notification & Alarm permission is required to ring the attendance alarm.'),
             backgroundColor: AppColors.danger,
           ),
         );
         return;
       }
+      await _checkExactAlarmStatus();
     }
 
     final days = _effectiveWeekdays;
@@ -87,7 +97,7 @@ class _AttendanceReminderScreenState extends ConsumerState<AttendanceReminderScr
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(_enabled ? 'Attendance reminder saved!' : 'Attendance reminders turned off.'),
+          content: Text(_enabled ? 'Attendance alarm saved!' : 'Attendance alarms turned off.'),
           backgroundColor: AppColors.success,
         ),
       );
@@ -112,18 +122,36 @@ class _AttendanceReminderScreenState extends ConsumerState<AttendanceReminderScr
             child: SwitchListTile(
               value: _enabled,
               onChanged: (v) => setState(() => _enabled = v),
-              secondary: const Icon(Icons.notifications_active_rounded, color: AppColors.primary),
-              title: const Text('Enable Reminder', style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Get a daily local reminder to update your personal attendance log.'),
+              secondary: const Icon(Icons.alarm_on_rounded, color: AppColors.primary),
+              title: const Text('Enable Attendance Alarm', style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('Exact alarm with ringtone, vibration & Snooze/Dismiss controls.'),
             ),
           ),
+          if (_enabled && !_exactAlarmAllowed) ...[
+            const SizedBox(height: 10),
+            Card(
+              color: AppColors.warning.withValues(alpha: 0.14),
+              child: ListTile(
+                leading: const Icon(Icons.warning_amber_rounded, color: AppColors.warning),
+                title: const Text('Exact Alarm Permission Needed', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                subtitle: const Text('Tap Allow so the alarm rings exactly on time even in battery saver mode.', style: TextStyle(fontSize: 12)),
+                trailing: TextButton(
+                  onPressed: () async {
+                    await AttendanceReminderService.hasNotificationPermission();
+                    await _checkExactAlarmStatus();
+                  },
+                  child: const Text('Allow'),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Card(
             child: Column(
               children: [
                 ListTile(
-                  leading: const Icon(Icons.access_time_rounded, color: AppColors.primary),
-                  title: const Text('Reminder Time'),
+                  leading: const Icon(Icons.alarm_rounded, color: AppColors.primary),
+                  title: const Text('Alarm Time'),
                   trailing: Text(
                     DateFormat('hh:mm a').format(DateTime(2026, 1, 1, _time.hour, _time.minute)),
                     style: const TextStyle(fontWeight: FontWeight.bold),
@@ -195,8 +223,8 @@ class _AttendanceReminderScreenState extends ConsumerState<AttendanceReminderScr
           if (nextDt != null)
             Card(
               child: ListTile(
-                leading: const Icon(Icons.event_rounded, color: AppColors.success),
-                title: const Text('Next Scheduled Reminder'),
+                leading: const Icon(Icons.alarm_rounded, color: AppColors.success),
+                title: const Text('Next Scheduled Alarm'),
                 subtitle: Text(DateFormat('EEE, dd MMM yyyy · hh:mm a').format(nextDt)),
               ),
             ),
@@ -207,8 +235,8 @@ class _AttendanceReminderScreenState extends ConsumerState<AttendanceReminderScr
               if (!granted) return;
               await AttendanceReminderService.sendTestReminder();
             },
-            icon: const Icon(Icons.notifications_outlined),
-            label: const Text('Send Test Reminder'),
+            icon: const Icon(Icons.alarm_add_rounded),
+            label: const Text('Test Alarm Ring'),
           ),
           const SizedBox(height: 12),
           SizedBox(
@@ -217,12 +245,12 @@ class _AttendanceReminderScreenState extends ConsumerState<AttendanceReminderScr
               onPressed: _save,
               style: FilledButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
               icon: const Icon(Icons.save_rounded),
-              label: const Text('Save Reminder', style: TextStyle(fontWeight: FontWeight.bold)),
+              label: const Text('Save Alarm', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
           ),
           const SizedBox(height: 10),
           Text(
-            'Note: Android battery optimization may delay scheduled local reminders. Tapping a reminder opens My Attendance and never automatically marks you Present.',
+            'Uses Android\'s Alarm clock stream (exact timing, rings continuously with alarm tone & Snooze/Dismiss actions even on Doze or media mute). Never automatically marks you Present.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),

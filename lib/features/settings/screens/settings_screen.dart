@@ -93,10 +93,10 @@ class SettingsScreen extends ConsumerWidget {
                 _SettingsGroup(
                   items: [
                     _SettingsItem(
-                      icon: Icons.notifications_active_outlined,
+                      icon: Icons.alarm_rounded,
                       iconColor: AppColors.primary,
-                      title: 'Attendance Reminder',
-                      subtitle: 'Daily local reminder for personal attendance',
+                      title: 'Attendance Alarm',
+                      subtitle: 'Daily exact alarm to mark personal attendance',
                       onTap: () => context.push('/settings/attendance-reminder'),
                     ),
                     _SettingsItem(

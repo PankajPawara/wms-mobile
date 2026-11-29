@@ -26,7 +26,7 @@ const _pageTitles = {
   '/notices': 'Communication Center',
   '/requests/new': 'Request to Admin',
   '/settings': 'Settings',
-  '/settings/attendance-reminder': 'Attendance Reminder',
+  '/settings/attendance-reminder': 'Attendance Alarm',
   '/attendance': 'My Attendance',
   '/profile': 'My Profile',
   '/parts-master': 'Parts Master',

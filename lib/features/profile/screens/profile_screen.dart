@@ -216,7 +216,7 @@ class ProfileScreen extends ConsumerWidget {
                     child: const Icon(Icons.calendar_month_rounded, color: AppColors.primary, size: 20),
                   ),
                   title: Text('My Attendance Tracker', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: colorScheme.onSurface)),
-                  subtitle: Text('Personal calendar & reminders', style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 11)),
+                  subtitle: Text('Personal calendar & alarm', style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 11)),
                   trailing: Icon(Icons.chevron_right_rounded, color: colorScheme.outline),
                   onTap: () => context.push('/attendance'),
                 ),
