@@ -191,4 +191,80 @@ void main() {
 
     expect(tester.takeException(), null);
   });
+
+  testWidgets('Search Part -> Part Details -> Scan Another navigates directly to Scan Page', (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    await db.into(db.inventoryMetas).insert(
+          InventoryMetasCompanion.insert(
+            currentVersion: 'v1',
+            originalFilename: const drift.Value('test.xlsx'),
+            lastUpdated: DateTime.now().toIso8601String(),
+            totalProducts: 1,
+          ),
+        );
+    await db.into(db.inventory).insert(
+          InventoryCompanion.insert(
+            partNo: '06439MAK003',
+            barcode: '06439MAK003',
+            description: const drift.Value('BRAKE PAD SET'),
+            location: 'A-12-03',
+            version: 'v1',
+          ),
+        );
+
+    late dynamic capturedRouter;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(_FakeApi()),
+          authNotifierProvider.overrideWith(() => _FakeAuth(role: 'picker')),
+          notificationNotifierProvider.overrideWith(_FakeNotif.new),
+        ],
+        child: Consumer(
+          builder: (context, ref, _) {
+            capturedRouter = ref.watch(appRouterProvider);
+            return MaterialApp.router(
+              routerConfig: capturedRouter,
+            );
+          },
+        ),
+      ),
+    );
+
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 1. Navigate to Search Part (/manual-search)
+    await tester.tap(find.text('Search'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(capturedRouter.routerDelegate.currentConfiguration.uri.path, '/manual-search');
+
+    // 2. Search for a part and open Part Details
+    await tester.enterText(find.byType(TextField).first, '06439');
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('06439MAK003'), findsOneWidget);
+
+    await tester.tap(find.text('06439MAK003'));
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('Scan Another'), findsOneWidget);
+
+    // 3. Tap 'Scan Another' -> must navigate to Scan Page (/scan-to-find)
+    await tester.ensureVisible(find.text('Scan Another'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Scan Another'));
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(capturedRouter.routerDelegate.currentConfiguration.uri.path, '/scan-to-find');
+    expect(find.byKey(const ValueKey('scanning')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 50));
+    await db.close();
+
+    expect(tester.takeException(), null);
+  });
 }

@@ -515,16 +515,23 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
     });
   }
 
-  void _scanAnother() {
-    if (widget.initialRouteState != null && context.canPop()) {
-      context.pop();
-      return;
-    }
+  void _resetToIdle() {
     setState(() {
       _state = _ScanState.scanning;
       _foundProduct = null;
       _scannedBarcode = '';
     });
+  }
+
+  void _scanAnother() {
+    if (widget.initialRouteState != null && context.canPop()) {
+      context.pop();
+      return;
+    }
+    _resetToIdle();
+    if (_isManualMode) {
+      context.go('/scan-to-find');
+    }
   }
 
   @override
@@ -555,7 +562,11 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        _scanAnother();
+        if (widget.initialRouteState != null && context.canPop()) {
+          context.pop();
+          return;
+        }
+        _resetToIdle();
       },
       child: content,
     );
