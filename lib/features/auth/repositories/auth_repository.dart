@@ -66,10 +66,11 @@ class AuthRepository {
   }
 
   Future<void> logout() async {
+    try {
+      await _api.post(ApiEndpoints.logout);
+    } catch (_) {}
     await _storage.clearAll();
     await _db.delete(_db.currentUsers).go();
-    await _db.delete(_db.orders).go();
-    await _db.delete(_db.orderItems).go();
     await _db.delete(_db.syncQueues).go();
   }
 }

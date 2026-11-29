@@ -18,41 +18,43 @@ class SplashScreen extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              // Logo icon
               Container(
-                width: 90,
-                height: 90,
+                width: 96,
+                height: 96,
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.3),
-                    width: 1.5,
-                  ),
-                ),
-                child: const Icon(
-                  Icons.warehouse_rounded,
                   color: Colors.white,
-                  size: 50,
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Image.asset(
+                  'assets/images/honda_logo.png',
+                  fit: BoxFit.contain,
                 ),
               ),
               const SizedBox(height: 24),
               const Text(
-                'WMS Scanner',
+                'TULSI SPARE',
                 style: TextStyle(
                   color: Colors.white,
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 0.5,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.0,
                 ),
               ),
               const SizedBox(height: 8),
               const Text(
-                'Warehouse Management System',
+                'Warehouse Scanner',
                 style: TextStyle(
                   color: Colors.white70,
-                  fontSize: 14,
-                  letterSpacing: 0.5,
+                  fontSize: 15,
+                  letterSpacing: 0.6,
                 ),
               ),
               const SizedBox(height: 48),
@@ -64,9 +66,9 @@ class SplashScreen extends StatelessWidget {
                   strokeWidth: 3,
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
               const Text(
-                'Checking login status, please wait...',
+                'Initializing workspace...',
                 style: TextStyle(
                   color: Colors.white60,
                   fontSize: 13,

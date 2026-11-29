@@ -1,566 +1,733 @@
+import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
-import '../../../features/auth/providers/auth_provider.dart';
 import '../../../core/database/app_database.dart';
-import '../../settings/providers/app_config_provider.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/network/api_endpoints.dart';
+import '../../../core/services/scan_analytics_service.dart';
+import '../../auth/providers/auth_provider.dart';
+import '../../settings/repositories/inventory_repository.dart';
 
-// ── Top-level provider (MUST be outside the class) ──────────────────────────
-final _watchOrdersProvider = StreamProvider<List<Order>>((ref) {
-  final db = ref.watch(appDatabaseProvider);
-  return db.select(db.orders).watch();
+final _homeStatsProvider = FutureProvider.autoDispose<ScanStatsSnapshot>((ref) async {
+  final user = ref.watch(authNotifierProvider).user;
+  final service = ref.watch(scanAnalyticsServiceProvider);
+  return service.getLocalStatsSnapshot(employeeId: user?.employeeId);
 });
 
-class HomeScreen extends ConsumerStatefulWidget {
+final _adminOverviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  final api = ref.watch(apiClientProvider);
+
+  Future<Map<String, dynamic>> safeGet(String path, [Map<String, dynamic>? query]) async {
+    try {
+      final res = await api.get(path, queryParams: query);
+      return res;
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
+
+  final results = await Future.wait([
+    safeGet(ApiEndpoints.scanReport),
+    safeGet(ApiEndpoints.usersPresence),
+    safeGet(ApiEndpoints.users, {'limit': 1}),
+  ]);
+
+  final scanRaw = results[0]['data'] as Map<String, dynamic>? ?? results[0];
+  final presenceRaw = results[1]['data'] as Map<String, dynamic>? ?? results[1];
+  final usersRes = results[2];
+
+  final usersData = usersRes['data'];
+  final usersTotalFromData = usersData is Map ? (usersData['total'] as num?)?.toInt() : null;
+  final usersItemsLen = usersData is Map
+      ? ((usersData['items'] as List?)?.length ?? 0)
+      : (usersData is List ? usersData.length : 0);
+  final pagination = usersRes['pagination'] as Map<String, dynamic>? ?? const {};
+  final totalUsers = (presenceRaw['total'] as num?)?.toInt() ??
+      usersTotalFromData ??
+      (pagination['total'] as num?)?.toInt() ??
+      usersItemsLen;
+  final onlineNow = (presenceRaw['onlineNow'] as num?)?.toInt() ??
+      ((presenceRaw['online_users'] as List?)?.length ?? 0);
+
+  return {
+    'scan': scanRaw,
+    'totalUsers': totalUsers,
+    'onlineNow': onlineNow,
+  };
+});
+
+final _latestNoticeProvider = StreamProvider.autoDispose<Announcement?>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return (db.select(db.announcements)
+        ..orderBy([
+          (t) => OrderingTerm(expression: t.isPinned, mode: OrderingMode.desc),
+          (t) => OrderingTerm(expression: t.publishedAt, mode: OrderingMode.desc),
+        ])
+        ..limit(1))
+      .watchSingleOrNull();
+});
+
+class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
   @override
-  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authNotifierProvider);
+    final user = auth.user;
+    final isAdmin = user?.isAdminOrAbove ?? false;
+    final db = ref.watch(appDatabaseProvider);
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        ref.invalidate(_homeStatsProvider);
+        ref.invalidate(_adminOverviewProvider);
+        try {
+          await ref.read(scanAnalyticsServiceProvider).flushPendingBatch();
+        } catch (_) {}
+      },
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+        children: [
+          _WelcomeHeaderCard(
+            name: user?.name ?? 'Team Member',
+            role: user?.role ?? 'picker',
+            employeeId: user?.employeeId ?? '',
+          ),
+          const SizedBox(height: 16),
+          if (isAdmin) ...[
+            _AdminDashboardSection(db: db),
+          ] else ...[
+            _EmployeeDashboardSection(db: db),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _checkApkUpdate();
-    });
+class _WelcomeHeaderCard extends StatelessWidget {
+  final String name;
+  final String role;
+  final String employeeId;
+
+  const _WelcomeHeaderCard({
+    required this.name,
+    required this.role,
+    required this.employeeId,
+  });
+
+  String _roleLabel(String raw) {
+    switch (raw.toLowerCase().trim()) {
+      case 'admin':
+        return 'Administrator';
+      case 'acting_admin':
+        return 'Acting Admin';
+      case 'stock_manager':
+        return 'Stock Manager';
+      case 'checker':
+        return 'Checker';
+      case 'developer':
+        return 'Developer';
+      default:
+        return 'Warehouse Assistant';
+    }
   }
 
-  Future<void> _checkApkUpdate() async {
-    try {
-      final appConfig = await ref.read(appConfigNotifierProvider.future);
-      if (appConfig != null && mounted) {
-        const currentVersion = '1.0.0';
-        if (appConfig.latestApkVersion.compareTo(currentVersion) > 0) {
-          showDialog(
-            context: context,
-            barrierDismissible: !appConfig.forceApkUpdate,
-            builder: (ctx) => AlertDialog(
-              title: const Text('Update Available'),
-              content: Text('A new version of the app (${appConfig.latestApkVersion}) is available. Please update to continue.'),
-              actions: [
-                if (!appConfig.forceApkUpdate)
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    child: const Text('Later'),
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [AppColors.primary, AppColors.primaryMid],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.25),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Welcome back,',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.8),
+                    fontSize: 13,
                   ),
-                FilledButton(
-                  onPressed: () {
-                    if (!appConfig.forceApkUpdate) Navigator.pop(ctx);
-                  },
-                  child: const Text('Update'),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  name,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  employeeId.isNotEmpty ? '${_roleLabel(role)} • $employeeId' : _roleLabel(role),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.9),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ],
             ),
-          );
-        }
-      }
-    } catch (_) {}
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final authState = ref.watch(authNotifierProvider);
-    final user = authState.user;
-    final userName = user?.name ?? 'User';
-    final role = user?.role == 'admin' ? 'Administrator' : 'Warehouse Assistant';
-
-    return Scaffold(
-      backgroundColor: colorScheme.surfaceContainerLowest,
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.only(top: 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Welcome Card
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [AppColors.primary, AppColors.primaryMid],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.primary.withValues(alpha: 0.25),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Welcome back,',
-                            style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.8),
-                                fontSize: 13),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            userName,
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            role,
-                            style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.9),
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: _ActionCard(
-                icon: Icons.search_rounded,
-                iconColor: AppColors.cardPurpleDark,
-                title: 'Manual Search',
-                subtitle: 'Search parts by part number,\nlocation or description',
-                onTap: () => context.push('/manual-search'),
-                isWide: true,
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            // Order Status Summary (Total, Completed, In Progress)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Consumer(
-                builder: (context, ref, child) {
-                  final ordersAsync = ref.watch(_watchOrdersProvider);
-                  return ordersAsync.maybeWhen(
-                    data: (orders) {
-                      final total = orders.length;
-                      final completed =
-                          orders.where((o) => o.status == 'checked').length;
-                      final inProgress = orders
-                          .where((o) =>
-                              o.status == 'picking' || o.status == 'draft')
-                          .length;
-
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 20),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _SummaryCard(
-                                title: 'Total Orders',
-                                count: total,
-                                icon: Icons.inventory_2_outlined,
-                                color: AppColors.primary,
-                                bgColor: AppColors.primary.withValues(alpha: 0.08),
-                                onTap: () => context.push('/history'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _SummaryCard(
-                                title: 'Completed',
-                                count: completed,
-                                icon: Icons.check_circle_outline_rounded,
-                                color: AppColors.success,
-                                bgColor: AppColors.success.withValues(alpha: 0.08),
-                                onTap: () => context.push('/history', extra: 'checked'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _SummaryCard(
-                                title: 'In Progress',
-                                count: inProgress,
-                                icon: Icons.pending_actions_rounded,
-                                color: AppColors.warning,
-                                bgColor:
-                                    AppColors.warning.withValues(alpha: 0.08),
-                                onTap: () => context.push('/history', extra: 'picking'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                    orElse: () => const SizedBox.shrink(),
-                  );
-                },
-              ),
-            ),
-
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _ActionCard(
-                      icon: Icons.list_alt_rounded,
-                      iconColor: AppColors.cardBlueDark,
-                      title: 'Pickup List',
-                      subtitle: 'Create pickup list\nfrom memo/image',
-                      onTap: () => context.push('/memo-capture'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _ActionCard(
-                      icon: Icons.verified_rounded,
-                      iconColor: AppColors.cardGreenDark,
-                      title: 'Checking',
-                      subtitle: 'Verify picked items\nusing scan',
-                      onTap: () => context.push('/checking-list'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-            _ScanFab(onTap: () => context.go('/scan-to-find')),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _ActionCard extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-  final bool isWide;
+class _EmployeeDashboardSection extends ConsumerWidget {
+  final AppDatabase db;
 
-  const _ActionCard({
-    required this.icon,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    this.isWide = false,
-  });
+  const _EmployeeDashboardSection({required this.db});
 
   @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: iconColor.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: isWide
-            ? Row(
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: iconColor.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(icon, color: iconColor, size: 26),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: colorScheme.onSurface),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          subtitle,
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: colorScheme.onSurfaceVariant,
-                              height: 1.4),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: iconColor,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.arrow_forward_rounded,
-                        color: Colors.white, size: 16),
-                  ),
-                ],
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: iconColor.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(icon, color: iconColor, size: 26),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    title,
-                    style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: colorScheme.onSurface),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                        fontSize: 11,
-                        color: colorScheme.onSurfaceVariant,
-                        height: 1.4),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: iconColor,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.arrow_forward_rounded,
-                        color: Colors.white, size: 16),
-                  ),
-                ],
-              ),
-      ),
-    );
-  }
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final statsAsync = ref.watch(_homeStatsProvider);
+    final noticeAsync = ref.watch(_latestNoticeProvider);
+    final monthLabel = DateFormat('MMM').format(DateTime.now());
 
-class _ScanFab extends StatelessWidget {
-  final VoidCallback onTap;
-  const _ScanFab({required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Wave top — passes color via constructor parameter
-        const CustomPaint(
-          size: Size(double.infinity, 40),
-          painter: _WavePainter(color: AppColors.primaryDark),
+        FilledButton.icon(
+          onPressed: () => context.go('/scan-to-find'),
+          icon: const Icon(Icons.qr_code_scanner_rounded, size: 22),
+          label: const Text('Scan Barcode', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 15),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
         ),
-        // Solid purple section
-        Container(
-          width: double.infinity,
-          color: AppColors.primaryDark,
-          padding: const EdgeInsets.only(bottom: 28),
-          child: Column(
+        const SizedBox(height: 16),
+
+        const Text("Today's Activity", style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+
+        statsAsync.when(
+          data: (snap) => Column(
             children: [
-              Transform.translate(
-                offset: const Offset(0, -25),
-                child: GestureDetector(
-                  onTap: onTap,
-                  child: Container(
-                    width: 110,
-                    height: 110,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const RadialGradient(
-                        colors: [AppColors.primaryMid, AppColors.primaryDark],
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppColors.primary.withValues(alpha: 0.5),
-                          blurRadius: 20,
-                          spreadRadius: 2,
-                        ),
-                      ],
-                      border: Border.all(color: Colors.white, width: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: _StatTile(
+                      label: 'Total Scans (All Time)',
+                      value: '${snap.totalScans}',
+                      icon: Icons.analytics_outlined,
+                      bg: const Color(0xFFF3E8FF),
+                      fg: AppColors.primary,
                     ),
-                    child: const Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _StatTile(
+                      label: "Today's Scans",
+                      value: '${snap.todayScans}',
+                      icon: Icons.today_rounded,
+                      bg: const Color(0xFFDCFCE7),
+                      fg: AppColors.success,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _StatTile(
+                      label: 'This Month ($monthLabel)',
+                      value: '${snap.monthlyScans}',
+                      icon: Icons.calendar_month_rounded,
+                      bg: const Color(0xFFDBEAFE),
+                      fg: AppColors.cardBlueDark,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _StatTile(
+                      label: 'Unique Parts ($monthLabel)',
+                      value: '${snap.uniquePartsMonth}',
+                      icon: Icons.inventory_2_outlined,
+                      bg: const Color(0xFFFEF3C7),
+                      fg: AppColors.warning,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          loading: () => const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator())),
+          error: (_, __) => const SizedBox.shrink(),
+        ),
+
+        const SizedBox(height: 18),
+        const Text('Quick Actions', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _QuickActionCard(
+                icon: Icons.search_rounded,
+                title: 'Search Part',
+                subtitle: 'Part no., name or loc',
+                bg: const Color(0xFFEDE9FE),
+                fg: AppColors.primary,
+                onTap: () => context.go('/manual-search'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _QuickActionCard(
+                icon: Icons.qr_code_scanner_rounded,
+                title: 'Scan Barcode',
+                subtitle: 'Scan & locate fast',
+                bg: const Color(0xFFDCFCE7),
+                fg: AppColors.success,
+                onTap: () => context.go('/scan-to-find'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _QuickActionCard(
+          icon: Icons.event_available_rounded,
+          title: 'My Attendance (Personal Tracker)',
+          subtitle: 'Log Present, Half Day, Absent or Leave for your own record',
+          bg: const Color(0xFFE0F2FE),
+          fg: const Color(0xFF0369A1),
+          onTap: () => context.push('/attendance'),
+        ),
+
+        const SizedBox(height: 18),
+        noticeAsync.when(
+          data: (notice) {
+            if (notice == null) return const SizedBox.shrink();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Latest Notice', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                    TextButton(
+                      onPressed: () => context.go('/notices'),
+                      child: const Text('View All'),
+                    ),
+                  ],
+                ),
+                InkWell(
+                  onTap: () => context.go('/notices'),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+                    ),
+                    child: Row(
                       children: [
-                        Icon(Icons.qr_code_scanner_rounded,
-                            color: Colors.white, size: 36),
-                        SizedBox(height: 4),
-                        Text(
-                          'Scan',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
+                        const Icon(Icons.campaign_rounded, color: AppColors.primary),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(notice.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                              Text(
+                                notice.body,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
                 ),
-              ),
-              const Text(
-                'Scan product barcode\nto find or verify',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Colors.white70,
-                  fontWeight: FontWeight.w500,
-                  height: 1.4,
+                const SizedBox(height: 16),
+              ],
+            );
+          },
+          loading: () => const SizedBox.shrink(),
+          error: (_, __) => const SizedBox.shrink(),
+        ),
+
+        const Text('Recent Scans', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        statsAsync.when(
+          data: (snap) {
+            if (snap.recentScans.isEmpty) {
+              return Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
                 ),
-              ),
-            ],
-          ),
+                child: const Text(
+                  'No scans recorded yet. Tap Scan Barcode to look up your first part!',
+                  style: TextStyle(fontSize: 12),
+                ),
+              );
+            }
+            return Column(
+              children: snap.recentScans.take(5).map((s) {
+                final partLabel = (s.partNo != null && s.partNo!.isNotEmpty)
+                    ? s.partNo!.toUpperCase()
+                    : s.barcodeValue;
+                final found = s.resultStatus == 'found';
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.qr_code_2_rounded, color: AppColors.primary),
+                    title: Text(
+                      partLabel,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    subtitle: Text(
+                      'Barcode: ${s.barcodeValue} • ${s.lookupSource.toUpperCase()}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    trailing: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: found ? AppColors.successLight : AppColors.warningLight,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        found ? 'Found' : 'Not Found',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 11,
+                          color: found ? AppColors.success : AppColors.warning,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            );
+          },
+          loading: () => const SizedBox.shrink(),
+          error: (_, __) => const SizedBox.shrink(),
         ),
       ],
     );
   }
 }
 
-/// Wave painter with injected color for proper theme support
-class _WavePainter extends CustomPainter {
-  final Color color;
-  const _WavePainter({required this.color});
+class _AdminDashboardSection extends ConsumerWidget {
+  final AppDatabase db;
+
+  const _AdminDashboardSection({required this.db});
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final overviewAsync = ref.watch(_adminOverviewProvider);
 
-    final path = Path();
-    path.moveTo(0, size.height);
-    path.quadraticBezierTo(size.width * 0.25, 10, size.width * 0.5, 20);
-    path.quadraticBezierTo(size.width * 0.75, 30, size.width, 0);
-    path.lineTo(size.width, size.height);
-    path.close();
-    canvas.drawPath(path, paint);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StreamBuilder<InventoryMeta?>(
+          stream: db.select(db.inventoryMetas).watchSingleOrNull(),
+          builder: (context, snapshot) {
+            final meta = snapshot.data;
+            final overview = overviewAsync.valueOrNull;
+            final scanReport = overview?['scan'] as Map<String, dynamic>?;
+            final kpis = (scanReport?['kpis'] as Map?)?.cast<String, dynamic>() ?? const {};
+            final totalUsers = (overview?['totalUsers'] as int?) ?? 0;
+            final onlineNow = (overview?['onlineNow'] as int?) ?? 0;
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: _StatTile(
+                        label: 'Total Parts',
+                        value: '${meta?.totalProducts ?? 0}',
+                        icon: Icons.inventory_2_rounded,
+                        bg: const Color(0xFFF3E8FF),
+                        fg: AppColors.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _StatTile(
+                        label: 'Total Users',
+                        value: '$totalUsers',
+                        icon: Icons.people_rounded,
+                        bg: const Color(0xFFFEF3C7),
+                        fg: AppColors.warning,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _StatTile(
+                        label: 'Online Now',
+                        value: '$onlineNow',
+                        icon: Icons.wifi_tethering_rounded,
+                        bg: const Color(0xFFDCFCE7),
+                        fg: AppColors.success,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _StatTile(
+                        label: "Today's Scans",
+                        value: '${kpis['today_scans'] ?? 0}',
+                        icon: Icons.qr_code_scanner_rounded,
+                        bg: const Color(0xFFDBEAFE),
+                        fg: AppColors.cardBlueDark,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Current Inventory File',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          const Icon(Icons.table_chart_rounded, color: AppColors.success),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  meta?.originalFilename.isNotEmpty == true
+                                      ? meta!.originalFilename
+                                      : 'Catalog ${meta?.currentVersion ?? 'v0'}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                ),
+                                Text(
+                                  'Version ${meta?.currentVersion ?? 'v0'}',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => ref.read(inventoryRepositoryProvider).syncInventory(force: true),
+                            child: const Text('Download'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+        const Text('Admin Actions', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _QuickActionCard(
+                icon: Icons.upload_file_rounded,
+                title: 'Upload Excel File',
+                subtitle: 'Update rack catalog',
+                bg: const Color(0xFFEDE9FE),
+                fg: AppColors.primary,
+                onTap: () => context.push('/admin/upload'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _QuickActionCard(
+                icon: Icons.people_alt_rounded,
+                title: 'Employees',
+                subtitle: 'Manage staff & roles',
+                bg: const Color(0xFFDCFCE7),
+                fg: AppColors.success,
+                onTap: () => context.push('/admin/employees'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _QuickActionCard(
+                icon: Icons.campaign_rounded,
+                title: 'Notices',
+                subtitle: 'Broadcast announcements',
+                bg: const Color(0xFFDBEAFE),
+                fg: AppColors.cardBlueDark,
+                onTap: () => context.push('/admin/announcements'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _QuickActionCard(
+                icon: Icons.analytics_rounded,
+                title: 'Scan Activity',
+                subtitle: 'Online & metrics',
+                bg: const Color(0xFFFEF3C7),
+                fg: AppColors.warning,
+                onTap: () => context.push('/admin/scan-activity'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
   }
-
-  @override
-  bool shouldRepaint(_WavePainter old) => old.color != color;
 }
 
-class _SummaryCard extends StatelessWidget {
-  final String title;
-  final int count;
+class _StatTile extends StatelessWidget {
+  final String label;
+  final String value;
   final IconData icon;
-  final Color color;
-  final Color bgColor;
-  final VoidCallback? onTap;
+  final Color bg;
+  final Color fg;
 
-  const _SummaryCard({
-    required this.title,
-    required this.count,
+  const _StatTile({
+    required this.label,
+    required this.value,
     required this.icon,
-    required this.color,
-    required this.bgColor,
-    this.onTap,
+    required this.bg,
+    required this.fg,
   });
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return GestureDetector(
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: fg, size: 22),
+          const SizedBox(height: 8),
+          Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: fg)),
+          const SizedBox(height: 2),
+          Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF1F2937))),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickActionCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color bg;
+  final Color fg;
+  final VoidCallback onTap;
+
+  const _QuickActionCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.bg,
+    required this.fg,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
       onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
         decoration: BoxDecoration(
-          color: colorScheme.surface,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-          border: Border.all(
-            color: onTap != null ? color.withValues(alpha: 0.3) : colorScheme.outlineVariant,
-            width: 1,
-          ),
+          color: bg,
+          borderRadius: BorderRadius.circular(14),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: bgColor,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(icon, color: color, size: 16),
-                ),
-                Text(
-                  '$count',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: color,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: colorScheme.onSurfaceVariant,
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.8),
+                borderRadius: BorderRadius.circular(10),
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              child: Icon(icon, color: fg, size: 20),
             ),
-            if (onTap != null) ...[  
-              const SizedBox(height: 4),
-              Text(
-                'View →',
-                style: TextStyle(
-                  fontSize: 10,
-                  color: color,
-                  fontWeight: FontWeight.w600,
-                ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: fg),
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF374151)),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
-            ],
+            ),
           ],
         ),
       ),

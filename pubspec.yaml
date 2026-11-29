@@ -3,7 +3,7 @@ description: Warehouse Management System - Mobile App
 
 publish_to: 'none'
 
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -46,6 +46,7 @@ dependencies:
   # Utilities
   uuid: ^4.5.1
   intl: ^0.20.2
+  timezone: ^0.9.4
   connectivity_plus: ^6.1.4
   flutter_local_notifications: ^17.1.2
 
@@ -82,7 +83,7 @@ flutter:
     - test_assets/rawfiles/
     - assets/test_images/
     - assets/data/
-#    - assets/images/
+    - assets/images/
 #
 #  fonts:
 #    - family: Inter

@@ -3,9 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/constants/app_colors.dart';
+import 'core/constants/app_strings.dart';
 import 'core/router/app_router.dart';
 import 'core/providers/theme_provider.dart';
-import 'shared/widgets/gemini_verification_banner.dart';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -13,6 +13,17 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
+
+void Function(String payload)? _onLocalNotificationTap;
+String? _pendingLaunchPayload;
+
+@pragma('vm:entry-point')
+void _notificationTapBackground(NotificationResponse response) {
+  final payload = response.payload;
+  if (payload != null && payload.startsWith('/')) {
+    _pendingLaunchPayload = payload;
+  }
+}
 
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -59,7 +70,28 @@ Future<void> _setupFirebase() async {
     iOS: initializationSettingsIOS,
   );
   
-  await flutterLocalNotificationsPlugin.initialize(initializationSettings);
+  await flutterLocalNotificationsPlugin.initialize(
+    initializationSettings,
+    onDidReceiveNotificationResponse: (NotificationResponse response) {
+      final payload = response.payload;
+      if (payload != null && payload.startsWith('/')) {
+        if (_onLocalNotificationTap != null) {
+          _onLocalNotificationTap!(payload);
+        } else {
+          _pendingLaunchPayload = payload;
+        }
+      }
+    },
+    onDidReceiveBackgroundNotificationResponse: _notificationTapBackground,
+  );
+
+  final launchDetails = await flutterLocalNotificationsPlugin.getNotificationAppLaunchDetails();
+  if (launchDetails?.didNotificationLaunchApp == true) {
+    final payload = launchDetails?.notificationResponse?.payload;
+    if (payload != null && payload.startsWith('/')) {
+      _pendingLaunchPayload = payload;
+    }
+  }
 
   const AndroidNotificationChannel channel = AndroidNotificationChannel(
     'inventory_updates_channel_v2', // id
@@ -139,18 +171,25 @@ class WmsApp extends ConsumerWidget {
     final router = ref.watch(appRouterProvider);
     final themeMode = ref.watch(themeModeProvider);
 
+    _onLocalNotificationTap = (payload) {
+      router.go(payload);
+    };
+    if (_pendingLaunchPayload != null) {
+      final target = _pendingLaunchPayload!;
+      _pendingLaunchPayload = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => router.go(target));
+    }
+
     return MaterialApp.router(
-      title: 'WMS',
+      title: AppStrings.appName,
       debugShowCheckedModeBanner: false,
+      themeMode: themeMode,
       builder: (context, child) {
-        return Column(
-          children: [
-            const GeminiVerificationBanner(),
-            Expanded(child: child ?? const SizedBox()),
-          ],
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
+          child: child ?? const SizedBox.shrink(),
         );
       },
-      themeMode: themeMode,
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.light,

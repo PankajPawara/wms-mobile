@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:drift/drift.dart' hide Column, Table;
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
@@ -9,7 +10,6 @@ import '../../../core/database/app_database.dart';
 import '../../../shared/widgets/sync_progress_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../repositories/inventory_repository.dart';
-import '../../picking/repositories/order_repository.dart';
 
 class DiagnosticsScreen extends ConsumerStatefulWidget {
   const DiagnosticsScreen({super.key});
@@ -23,10 +23,12 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   String _syncStatus = 'unknown';
   String _syncTime = '--';
   String _syncError = '';
-  
+  String _downloadedFilename = 'Not downloaded yet';
+  String _versionLabel = 'v0';
+
   // Database counts states
   int _inventoryCount = 0;
-  int _ordersCount = 0;
+  int _scanEventsCount = 0;
   int _syncQueueCount = 0;
 
   // Catalog viewer states
@@ -67,6 +69,12 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
 
     // Read DB Counts
     final counts = await repo.getDatabaseSummary();
+    final meta = await repo.getLocalMeta();
+    final scanCountExpr = db.scanEvents.id.count();
+    final scanTotal = (await (db.selectOnly(db.scanEvents)..addColumns([scanCountExpr]))
+            .map((r) => r.read(scanCountExpr))
+            .getSingle()) ??
+        0;
 
     if (mounted) {
       setState(() {
@@ -74,8 +82,12 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         _syncTime = time;
         _syncError = error;
         _inventoryCount = counts['inventory'] ?? 0;
-        _ordersCount = counts['orders'] ?? 0;
+        _scanEventsCount = scanTotal;
         _syncQueueCount = counts['sync_queue'] ?? 0;
+        _downloadedFilename = meta?.originalFilename.isNotEmpty == true
+            ? meta!.originalFilename
+            : 'Catalog ${meta?.currentVersion ?? 'v0'}';
+        _versionLabel = meta?.currentVersion ?? 'v0';
       });
     }
   }
@@ -138,70 +150,28 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   Future<void> _handleForceSync() async {
     try {
       final repo = ref.read(inventoryRepositoryProvider);
-      final ordersRepo = ref.read(orderRepositoryProvider);
-      
+
       await SyncProgressDialog.show(
         context,
-        (onProgress) => repo.syncInventory(force: true, skipCheck: false, onProgress: onProgress)
+        (onProgress) => repo.syncInventory(force: true, skipCheck: false, onProgress: onProgress),
+        title: 'Downloading Latest File',
+        successMessage: 'File Downloaded!',
       );
-      await ordersRepo.syncOrdersFromServer();
 
-    await _loadSyncAndDiagnosticData();
-    await _loadLocalCatalog();
+      await _loadSyncAndDiagnosticData();
+      await _loadLocalCatalog();
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sync execution finished. Status updated!')),
-      );
-    }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('File download check finished. Status updated!')),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Sync failed: $e')),
+          SnackBar(content: Text('Download failed: $e')),
         );
       }
-    }
-  }
-
-  // Native Android file picker via MethodChannel — no external package needed
-  static const _fileChannel = MethodChannel('com.example.wms_mobile/file_picker');
-
-  Future<void> _handleUploadExcel() async {
-    try {
-      // Invoke Android's native ACTION_OPEN_DOCUMENT intent
-      final String? filePath = await _fileChannel.invokeMethod('pickExcelFile');
-
-      if (filePath != null) {
-        final repo = ref.read(inventoryRepositoryProvider);
-
-        final success = await SyncProgressDialog.show(
-          context,
-          (onProgress) => repo.uploadInventoryExcel(filePath, onProgress: onProgress),
-          title: 'Uploading Excel',
-                    successMessage: 'Upload Successful!',
-          errorMessage: 'Upload Failed',
-          errorDescription: 'An error occurred while uploading the excel file. Please try again later.',
-        );
-
-        if (!mounted) return;
-
-        if (success) {
-          _handleForceSync();
-        }
-      }
-    } on PlatformException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Error selecting file: ${e.message}'),
-          backgroundColor: Colors.red,
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
-      );
     }
   }
 
@@ -259,7 +229,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                     children: [
                       const Text('Last Execution Time:', style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
                       Text(
-                        _syncTime.replaceAll('T', ' ').split('.').first,
+                        DateTime.tryParse(_syncTime) != null
+                            ? DateFormat('dd/MM/yyyy hh:mm a').format(DateTime.parse(_syncTime).toLocal())
+                            : _syncTime,
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                       ),
                     ],
@@ -291,14 +263,28 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                     ),
                   ],
                   
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Downloaded File:', style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                      Flexible(
+                        child: Text(
+                          '$_downloadedFilename ($_versionLabel)',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 16),
                     Row(
                       children: [
                         Expanded(
                           child: ElevatedButton.icon(
                             onPressed: _handleForceSync,
-                            icon: const Icon(Icons.sync_rounded),
-                            label: const Text('Force Sync Catalog'),
+                            icon: const Icon(Icons.download_rounded),
+                            label: const Text('Download Latest File'),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primary,
                               foregroundColor: Colors.white,
@@ -307,13 +293,13 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                             ),
                           ),
                         ),
-                        if (ref.watch(authNotifierProvider).user?.role == 'admin') ...[
+                        if (ref.watch(authNotifierProvider).user?.isAdminOrAbove ?? false) ...[
                           const SizedBox(width: 8),
                           Expanded(
                             child: ElevatedButton.icon(
-                              onPressed: _handleUploadExcel,
+                              onPressed: () => context.push('/admin/upload'),
                               icon: const Icon(Icons.upload_file_rounded),
-                              label: const Text('Upload Excel'),
+                              label: const Text('Upload Excel File'),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFFD97706),
                                 foregroundColor: Colors.white,
@@ -341,8 +327,8 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
               child: Row(
                 children: [
                   _CountBadge(label: 'Catalog', count: _inventoryCount, icon: Icons.inventory_2_rounded),
+                  _CountBadge(label: 'Scan Events', count: _scanEventsCount, icon: Icons.qr_code_scanner_rounded),
                   _CountBadge(label: 'Sync Queue', count: _syncQueueCount, icon: Icons.cloud_upload_rounded),
-                  _CountBadge(label: 'Orders', count: _ordersCount, icon: Icons.receipt_long_rounded),
                 ],
               ),
             ),

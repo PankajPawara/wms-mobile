@@ -12,7 +12,7 @@ class ThemeModeNotifier extends StateNotifier<ThemeMode> {
   );
   static const _themeKey = 'wms_theme_mode';
 
-  ThemeModeNotifier() : super(ThemeMode.light) {
+  ThemeModeNotifier() : super(ThemeMode.system) {
     _loadTheme();
   }
 
@@ -21,8 +21,10 @@ class ThemeModeNotifier extends StateNotifier<ThemeMode> {
       final val = await _storage.read(key: _themeKey);
       if (val == 'dark') {
         state = ThemeMode.dark;
-      } else {
+      } else if (val == 'light') {
         state = ThemeMode.light;
+      } else {
+        state = ThemeMode.system;
       }
     } catch (_) {
       state = ThemeMode.light;

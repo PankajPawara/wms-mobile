@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../../core/database/app_database.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/secure_storage.dart';
 import '../models/user_model.dart';
@@ -58,9 +57,6 @@ class AuthNotifier extends _$AuthNotifier {
     if (isLoggedIn) {
       final cachedUser = await storage.getUser();
       if (cachedUser['id'] != null) {
-        // ── Check local SQLite token expiry ────────────────────────────────
-        final db = ref.read(appDatabaseProvider);
-        final dbUser = await (db.select(db.currentUsers)).getSingleOrNull();
         // ── Token still valid — restore session ────────────────────────────
         final user = UserModel(
           id: cachedUser['id']!,
@@ -84,6 +80,8 @@ class AuthNotifier extends _$AuthNotifier {
     }
     state = const AuthState(status: AuthStatus.unauthenticated);
   }
+
+  Future<void> refreshUser() => _updateUserFromServerQuietly();
 
   Future<void> _updateUserFromServerQuietly() async {
     try {

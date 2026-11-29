@@ -4,7 +4,6 @@ import 'package:drift/native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'app_database.g.dart';
 
@@ -20,6 +19,9 @@ class CurrentUsers extends Table {
   TextColumn get tokenExpiry => text()();
 }
 
+@TableIndex(name: 'idx_inv_barcode', columns: {#barcode})
+@TableIndex(name: 'idx_inv_part_no', columns: {#partNo})
+@TableIndex(name: 'idx_inv_location', columns: {#location})
 class Inventory extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get partNo => text().unique()();
@@ -36,46 +38,9 @@ class InventoryMetas extends Table {
   TextColumn get currentVersion => text()();
   IntColumn get totalProducts => integer()();
   TextColumn get lastUpdated => text()();
-}
-
-class Orders extends Table {
-  IntColumn get id =>
-      integer().autoIncrement()();
-  TextColumn get mongoId => text().nullable()();
-  TextColumn get memoNumber => text()();
-  TextColumn get customerName => text().nullable()();
-  TextColumn get customerLocation => text().nullable()();
-  /// ISO-8601 date string parsed from the physical memo (e.g. "2024-06-15").
-  /// Stored separately from createdAt (which is when the order was created in the app).
-  TextColumn get memoDate => text().nullable()();
-  TextColumn get status =>
-      text().withDefault(const Constant('draft'))();
-  TextColumn get pickerId => text().nullable()();
-  TextColumn get checkerId => text().nullable()();
-  TextColumn get pickedAt => text().nullable()();
-  TextColumn get checkedAt => text().nullable()();
-  RealColumn get finalAmount =>
-      real().withDefault(const Constant(0.0))();
-  TextColumn get createdAt => text()();
-  TextColumn get updatedAt => text()();
-  IntColumn get isSynced =>
-      integer().withDefault(const Constant(0))();
-}
-
-class OrderItems extends Table {
-  IntColumn get id => integer().autoIncrement()();
-  TextColumn get mongoId => text().nullable()();
-  IntColumn get orderId => integer().references(Orders, #id)();
-  TextColumn get partNo => text()();
-  TextColumn get description => text().nullable()();
-  TextColumn get location => text()();
-  IntColumn get requiredQty => integer()();
-  IntColumn get pickedQty => integer().withDefault(const Constant(0))();
-  IntColumn get checkedQty => integer().withDefault(const Constant(0))();
-  RealColumn get unitPrice => real().withDefault(const Constant(0.0))();
-  RealColumn get finalPrice => real().withDefault(const Constant(0.0))();
-  TextColumn get status => text().withDefault(const Constant('pending'))();
-  IntColumn get isSynced => integer().withDefault(const Constant(0))();
+  TextColumn get originalFilename => text().withDefault(const Constant(''))();
+  TextColumn get importId => text().withDefault(const Constant(''))();
+  TextColumn get sourceLabel => text().withDefault(const Constant('Excel Upload'))();
 }
 
 class SyncQueues extends Table {
@@ -98,53 +63,105 @@ class AppSettings extends Table {
   Set<Column> get primaryKey => {key};
 }
 
-/// Self-learning parts master — built from memo scans + red label scans.
-/// Acts as the primary lookup cache, superseding the Inventory table for known parts.
 class PartsMaster extends Table {
-  /// Normalized Honda part number with dashes (e.g. "33610-KSP-860").
-  TextColumn get partNo      => text()();
-  /// Raw barcode string from QR scan, no dashes (e.g. "33610KSP860").
-  TextColumn get barcode     => text().nullable()();
-  /// Authoritative product description. Red label overrides OCR.
+  TextColumn get partNo => text()();
+  TextColumn get barcode => text().nullable()();
   TextColumn get description => text().nullable()();
-  /// Warehouse shelf location (e.g. "029G").
-  TextColumn get location    => text().nullable()();
-  /// Latest MRP including all taxes (always overwritten with newest value).
-  RealColumn get mrp         => real().withDefault(const Constant(0.0))();
-  /// Pack quantity per unit (from memo PACK column).
-  IntColumn  get packQty     => integer().withDefault(const Constant(1))();
-  /// Actual warehouse stock quantity (from memo STOCK column).
-  IntColumn  get stockQty    => integer().withDefault(const Constant(0))();
-  /// Manufacturing month string (e.g. "MAY") — from red label.
-  TextColumn get mfgMonth    => text().nullable()();
-  /// Manufacturing year string (e.g. "2026") — from red label.
-  TextColumn get mfgYear     => text().nullable()();
-  /// Source of last update: "memo_scan" | "red_label" | "manual".
-  TextColumn get source      => text().withDefault(const Constant('memo_scan'))();
-  /// ISO-8601 timestamp of last time this part appeared in any scan.
-  TextColumn get lastSeenAt  => text()();
-  /// ISO-8601 timestamp when first added to the local DB.
-  TextColumn get createdAt   => text()();
+  TextColumn get location => text().nullable()();
+  RealColumn get mrp => real().withDefault(const Constant(0.0))();
+  IntColumn get packQty => integer().withDefault(const Constant(1))();
+  IntColumn get stockQty => integer().withDefault(const Constant(0))();
+  TextColumn get mfgMonth => text().nullable()();
+  TextColumn get mfgYear => text().nullable()();
+  TextColumn get source => text().withDefault(const Constant('memo_scan'))();
+  TextColumn get lastSeenAt => text()();
+  TextColumn get createdAt => text()();
 
   @override
   Set<Column> get primaryKey => {partNo};
+}
+
+@TableIndex(name: 'idx_scan_synced', columns: {#isSynced, #scannedAt})
+class ScanEvents extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get idempotencyKey => text().unique()();
+  TextColumn get employeeId => text()();
+  TextColumn get partNo => text().nullable()();
+  TextColumn get barcodeValue => text()();
+  TextColumn get scannedAt => text()();
+  TextColumn get lookupSource => text().withDefault(const Constant('local'))();
+  TextColumn get resultStatus => text().withDefault(const Constant('found'))();
+  TextColumn get inventoryVersion => text().withDefault(const Constant('v0'))();
+  IntColumn get isSynced => integer().withDefault(const Constant(0))();
+}
+
+class ScanAggregates extends Table {
+  TextColumn get periodKey => text()(); // 'all', 'month:YYYY-MM', 'day:YYYY-MM-DD'
+  IntColumn get acceptedCount => integer().withDefault(const Constant(0))();
+  TextColumn get updatedAt => text()();
+
+  @override
+  Set<Column> get primaryKey => {periodKey};
+}
+
+class Announcements extends Table {
+  TextColumn get id => text()();
+  TextColumn get title => text()();
+  TextColumn get body => text()();
+  TextColumn get category => text().withDefault(const Constant('announcement'))();
+  TextColumn get priority => text().withDefault(const Constant('normal'))();
+  BoolColumn get isPinned => boolean().withDefault(const Constant(false))();
+  BoolColumn get isRead => boolean().withDefault(const Constant(false))();
+  TextColumn get publisherName => text().withDefault(const Constant('Admin'))();
+  TextColumn get publishedAt => text()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+class AttendanceSelfRecords extends Table {
+  TextColumn get attendanceDate => text()(); // YYYY-MM-DD
+  TextColumn get selfStatus => text()(); // present, absent, late, half_day, leave
+  TextColumn get note => text().withDefault(const Constant(''))();
+  TextColumn get recordedAt => text()();
+  IntColumn get isSynced => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {attendanceDate};
+}
+
+class AttendanceReminderPrefs extends Table {
+  IntColumn get id => integer()();
+  BoolColumn get enabled => boolean().withDefault(const Constant(false))(); // Off by default
+  IntColumn get hour => integer().withDefault(const Constant(9))();
+  IntColumn get minute => integer().withDefault(const Constant(0))();
+  TextColumn get repeatMode => text().withDefault(const Constant('working_days'))(); // working_days, selected_days, daily
+  TextColumn get weekdaysCsv => text().withDefault(const Constant('1,2,3,4,5,6'))();
+  TextColumn get updatedAt => text()();
+
+  @override
+  Set<Column> get primaryKey => {id};
 }
 
 @DriftDatabase(tables: [
   CurrentUsers,
   Inventory,
   InventoryMetas,
-  Orders,
-  OrderItems,
   SyncQueues,
   AppSettings,
   PartsMaster,
+  ScanEvents,
+  ScanAggregates,
+  Announcements,
+  AttendanceSelfRecords,
+  AttendanceReminderPrefs,
 ])
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
+  AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -153,23 +170,38 @@ class AppDatabase extends _$AppDatabase {
         },
         onUpgrade: (m, from, to) async {
           if (from < 3) {
-            // v3: Drop and recreate inventory table to add price and stock columns
             await m.drop(inventory);
             await m.create(inventory);
           }
-          if (from < 4) {
-            // v4: Add memoDate column to orders table (ADD COLUMN preserves existing rows)
-            await m.addColumn(orders, orders.memoDate);
-          }
           if (from < 5) {
-            // v5: Add PartsMaster table — self-learning parts DB from memo + red label scans
             await m.create(partsMaster);
           }
           if (from < 6) {
-            // v6: Make partNo unique for delta syncs
             await m.drop(inventory);
             await m.create(inventory);
             await customStatement('DELETE FROM inventory_metas');
+          }
+          if (from < 7) {
+            // Retire legacy Orders & OrderItems tables completely
+            await customStatement('DROP TABLE IF EXISTS order_items');
+            await customStatement('DROP TABLE IF EXISTS orders');
+
+            // Extend InventoryMetas with source filename & import lineage
+            await m.addColumn(inventoryMetas, inventoryMetas.originalFilename);
+            await m.addColumn(inventoryMetas, inventoryMetas.importId);
+            await m.addColumn(inventoryMetas, inventoryMetas.sourceLabel);
+
+            // Create V2 tables & indexes
+            await m.create(scanEvents);
+            await m.create(scanAggregates);
+            await m.create(announcements);
+            await m.create(attendanceSelfRecords);
+            await m.create(attendanceReminderPrefs);
+
+            await customStatement('CREATE INDEX IF NOT EXISTS idx_inv_barcode ON inventory (barcode)');
+            await customStatement('CREATE INDEX IF NOT EXISTS idx_inv_part_no ON inventory (part_no)');
+            await customStatement('CREATE INDEX IF NOT EXISTS idx_inv_location ON inventory (location)');
+            await customStatement('CREATE INDEX IF NOT EXISTS idx_scan_synced ON scan_events (is_synced, scanned_at)');
           }
         },
       );
@@ -183,7 +215,6 @@ LazyDatabase _openConnection() {
   });
 }
 
-// Riverpod Provider
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
   final db = AppDatabase();
   ref.onDispose(() => db.close());

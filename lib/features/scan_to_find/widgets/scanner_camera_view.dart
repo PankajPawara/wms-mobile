@@ -9,6 +9,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/services/scan_throttle_service.dart';
 import '../../../core/utils/barcode_util.dart';
 
 class ScannerCameraView extends StatefulWidget {
@@ -27,15 +28,21 @@ class ScannerCameraView extends StatefulWidget {
 
 class ScannerCameraViewState extends State<ScannerCameraView> with WidgetsBindingObserver {
   CameraController? _controller;
+  Future<void>? _initFuture;
   int _cameraIndex = -1;
   List<CameraDescription> _cameras = [];
 
   final BarcodeScanner _barcodeScanner = BarcodeScanner(formats: [BarcodeFormat.all]);
   final TextRecognizer _textRecognizer = TextRecognizer();
-  
+
   bool _isProcessing = false;
   bool _isDisposed = false;
-  DateTime? _lastOcrAttempt; // Throttle OCR to once per second
+  bool _permissionDenied = false;
+  bool _cameraUnavailable = false;
+  DateTime? _lastOcrAttempt;
+
+  String? _lastFrameBarcode;
+  DateTime? _lastFrameBarcodeAt;
 
   @override
   void initState() {
@@ -46,20 +53,10 @@ class ScannerCameraViewState extends State<ScannerCameraView> with WidgetsBindin
 
   Future<void> _initialize() async {
     final status = await Permission.camera.request();
-    if (status.isPermanentlyDenied) {
-      if (mounted) {
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Camera Permission'),
-            content: const Text('Camera access is required to scan barcodes. Please enable it in app settings.'),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-              ElevatedButton(onPressed: () => openAppSettings(), child: const Text('Settings')),
-            ],
-          ),
-        );
-      }
+    if (_isDisposed || !mounted) return;
+
+    if (status.isDenied || status.isPermanentlyDenied) {
+      setState(() => _permissionDenied = true);
       return;
     }
 
@@ -67,12 +64,17 @@ class ScannerCameraViewState extends State<ScannerCameraView> with WidgetsBindin
       try {
         _cameras = await availableCameras();
       } catch (e) {
-        if (kDebugMode) print('Error fetching cameras: $e');
+        if (kDebugMode) debugPrint('Error fetching cameras: $e');
+        if (mounted && !_isDisposed) setState(() => _cameraUnavailable = true);
         return;
       }
     }
-    
-    if (_cameras.isEmpty) return;
+
+    if (_isDisposed || !mounted) return;
+    if (_cameras.isEmpty) {
+      setState(() => _cameraUnavailable = true);
+      return;
+    }
 
     for (var i = 0; i < _cameras.length; i++) {
       if (_cameras[i].lensDirection == CameraLensDirection.back) {
@@ -86,45 +88,73 @@ class ScannerCameraViewState extends State<ScannerCameraView> with WidgetsBindin
   }
 
   Future<void> _startLiveFeed() async {
+    if (_isDisposed || !mounted || _cameras.isEmpty || _cameraIndex < 0) return;
+
     final camera = _cameras[_cameraIndex];
-    _controller = CameraController(
+    final controller = CameraController(
       camera,
       ResolutionPreset.high,
       enableAudio: false,
-      imageFormatGroup: Platform.isAndroid
-          ? ImageFormatGroup.nv21
-          : ImageFormatGroup.bgra8888,
+      imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.nv21 : ImageFormatGroup.bgra8888,
     );
+    _controller = controller;
 
     try {
-      await _controller?.initialize();
-      if (!mounted) return;
-      
-      // Auto focus settings
-      await _controller?.setFocusMode(FocusMode.auto);
-      
-      _controller?.startImageStream(_processCameraImage);
-      setState(() {});
+      _initFuture = controller.initialize();
+      await _initFuture;
+      if (_isDisposed || !mounted) {
+        return;
+      }
+      await controller.setFocusMode(FocusMode.auto);
+      if (_isDisposed || !mounted) return;
+
+      await controller.startImageStream(_processCameraImage);
+      if (mounted && !_isDisposed) {
+        setState(() {
+          _permissionDenied = false;
+          _cameraUnavailable = false;
+        });
+      }
     } catch (e) {
-      if (kDebugMode) print('Error initializing camera: $e');
+      if (kDebugMode) debugPrint('Error initializing camera: $e');
+      if (mounted && !_isDisposed) {
+        setState(() => _cameraUnavailable = true);
+      }
     }
   }
 
   Future<void> _pauseFeed() async {
-    if (_controller != null && _controller!.value.isStreamingImages) {
-      await _controller?.stopImageStream();
+    final controller = _controller;
+    if (controller != null && controller.value.isInitialized && controller.value.isStreamingImages) {
+      try {
+        await controller.stopImageStream();
+      } catch (_) {}
     }
-    // Do not dispose the controller so it can be resumed quickly
   }
 
   @override
   void dispose() {
     _isDisposed = true;
     WidgetsBinding.instance.removeObserver(this);
-    if (_controller != null && _controller!.value.isStreamingImages) {
-      _controller?.stopImageStream();
+    final controller = _controller;
+    final initFuture = _initFuture;
+    _controller = null;
+    _initFuture = null;
+    if (controller != null) {
+      Future<void>(() async {
+        try {
+          if (initFuture != null) await initFuture;
+        } catch (_) {}
+        try {
+          if (controller.value.isInitialized && controller.value.isStreamingImages) {
+            await controller.stopImageStream();
+          }
+        } catch (_) {}
+        try {
+          await controller.dispose();
+        } catch (_) {}
+      });
     }
-    _controller?.dispose();
     _barcodeScanner.close();
     _textRecognizer.close();
     super.dispose();
@@ -132,9 +162,10 @@ class ScannerCameraViewState extends State<ScannerCameraView> with WidgetsBindin
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_controller == null || !_controller!.value.isInitialized) return;
+    final controller = _controller;
+    if (_isDisposed || controller == null || !controller.value.isInitialized) return;
 
-    if (state == AppLifecycleState.inactive) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
       _pauseFeed();
     } else if (state == AppLifecycleState.resumed) {
       restartFeed();
@@ -152,61 +183,73 @@ class ScannerCameraViewState extends State<ScannerCameraView> with WidgetsBindin
     }
 
     try {
-      // ── TIER 1: Barcode Detection (fast path) ────────────────────────────
       final barcodes = await _barcodeScanner.processImage(inputImage);
+      if (_isDisposed || !mounted) return;
+
       if (barcodes.isNotEmpty) {
         for (final barcode in barcodes) {
           final rawVal = barcode.rawValue;
-          if (rawVal != null && rawVal.isNotEmpty) {
+          if (rawVal != null && rawVal.trim().isNotEmpty) {
+            final normalized = ScanThrottleController.normalizeBarcode(rawVal);
+            final now = DateTime.now();
+            if (_lastFrameBarcode == normalized &&
+                _lastFrameBarcodeAt != null &&
+                now.difference(_lastFrameBarcodeAt!) < const Duration(milliseconds: 1200)) {
+              continue; // Debounce repeated detections of the same visible barcode
+            }
+            _lastFrameBarcode = normalized;
+            _lastFrameBarcodeAt = now;
+
             final success = await widget.onResult(rawVal, false);
+            if (_isDisposed || !mounted) return;
             if (success) {
-              _isProcessing = true; // Lock it permanently for this session
+              _isProcessing = true;
               await _pauseFeed();
               return;
             }
           }
         }
-        // Barcode found but DB returned no match — keep scanning silently
         return;
       }
 
-      // ── TIER 2: OCR Fallback (throttled to 1 per second) ────────────────
+      // TIER 2: OCR Fallback (throttled to max 1/sec)
       final now = DateTime.now();
       final lastAttempt = _lastOcrAttempt;
-      if (lastAttempt != null &&
-          now.difference(lastAttempt).inMilliseconds < 1000) {
-        return; // Throttle: skip this frame
+      if (lastAttempt != null && now.difference(lastAttempt).inMilliseconds < 1000) {
+        return;
       }
       _lastOcrAttempt = now;
 
       final recognizedText = await _textRecognizer.processImage(inputImage);
+      if (_isDisposed || !mounted) return;
+
       final fullText = recognizedText.text;
       if (fullText.trim().isEmpty) return;
 
-      // Extract all valid part number candidates using the PartNumberParser
       final candidates = PartNumberParser.extractCandidates(fullText);
-      if (candidates.isNotEmpty) {
-        for (final candidate in candidates) {
-          if (_isDisposed || !mounted) return;
-          final success = await widget.onResult(candidate, true);
-          if (success) {
-            _isProcessing = true; // Lock it permanently for this session
-            await _pauseFeed();
-            return;
-          }
+      for (final candidate in candidates) {
+        if (_isDisposed || !mounted) return;
+        final success = await widget.onResult(candidate, true);
+        if (_isDisposed || !mounted) return;
+        if (success) {
+          _isProcessing = true;
+          await _pauseFeed();
+          return;
         }
       }
     } catch (e) {
-      if (kDebugMode) print('[Scanner] Error processing frame: $e');
+      if (kDebugMode) debugPrint('[Scanner] Frame error: $e');
     } finally {
-      if (!_isDisposed && _controller != null && _controller!.value.isStreamingImages) {
+      final controller = _controller;
+      if (!_isDisposed && mounted && controller != null && controller.value.isStreamingImages) {
         _isProcessing = false;
       }
     }
   }
 
   InputImage? _inputImageFromCameraImage(CameraImage image) {
-    if (_controller == null) return null;
+    final controller = _controller;
+    if (controller == null || _cameras.isEmpty || _cameraIndex < 0) return null;
 
     final camera = _cameras[_cameraIndex];
     final sensorOrientation = camera.sensorOrientation;
@@ -215,13 +258,11 @@ class ScannerCameraViewState extends State<ScannerCameraView> with WidgetsBindin
     if (Platform.isIOS) {
       rotation = InputImageRotationValue.fromRawValue(sensorOrientation);
     } else if (Platform.isAndroid) {
-      var rotationCompensation = _orientationToDegrees(
-          _controller!.value.deviceOrientation);
+      var rotationCompensation = _orientationToDegrees(controller.value.deviceOrientation);
       if (camera.lensDirection == CameraLensDirection.front) {
         rotationCompensation = (sensorOrientation + rotationCompensation) % 360;
       } else {
-        rotationCompensation =
-            (sensorOrientation - rotationCompensation + 360) % 360;
+        rotationCompensation = (sensorOrientation - rotationCompensation + 360) % 360;
       }
       rotation = InputImageRotationValue.fromRawValue(rotationCompensation);
     }
@@ -262,58 +303,111 @@ class ScannerCameraViewState extends State<ScannerCameraView> with WidgetsBindin
   }
 
   Future<void> toggleFlash() async {
-    if (_controller == null) return;
-    final mode = _controller!.value.flashMode;
+    final controller = _controller;
+    if (_isDisposed || !mounted || controller == null || !controller.value.isInitialized) return;
+    final mode = controller.value.flashMode;
     final newMode = mode == FlashMode.off ? FlashMode.torch : FlashMode.off;
-    await _controller?.setFlashMode(newMode);
-    setState(() {});
+    await controller.setFlashMode(newMode);
+    if (mounted && !_isDisposed) setState(() {});
   }
 
   Future<void> setTorch(bool turnOn) async {
-    if (_controller == null) return;
+    final controller = _controller;
+    if (_isDisposed || !mounted || controller == null || !controller.value.isInitialized) return;
     final newMode = turnOn ? FlashMode.torch : FlashMode.off;
-    await _controller?.setFlashMode(newMode);
-    setState(() {});
+    await controller.setFlashMode(newMode);
+    if (mounted && !_isDisposed) setState(() {});
   }
-  
+
   bool get isFlashOn => _controller?.value.flashMode == FlashMode.torch;
   FlashMode get flashMode => _controller?.value.flashMode ?? FlashMode.off;
 
   Future<void> restartFeed() async {
+    if (_isDisposed || !mounted) return;
     _isProcessing = false;
-    if (_controller == null) {
+    _lastFrameBarcode = null;
+    final controller = _controller;
+    if (controller == null) {
       await _startLiveFeed();
-    } else if (!_controller!.value.isStreamingImages) {
-      await _controller?.startImageStream(_processCameraImage);
+    } else if (controller.value.isInitialized && !controller.value.isStreamingImages) {
+      await controller.startImageStream(_processCameraImage);
     }
   }
 
   Future<XFile?> takePicture() async {
-    if (_controller == null || !_controller!.value.isInitialized) return null;
-    if (_controller!.value.isTakingPicture) return null;
-    
+    final controller = _controller;
+    if (_isDisposed || controller == null || !controller.value.isInitialized || controller.value.isTakingPicture) {
+      return null;
+    }
     try {
-      if (_controller!.value.isStreamingImages) {
-        await _controller!.stopImageStream();
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
       }
-      final file = await _controller!.takePicture();
-      return file;
+      return await controller.takePicture();
     } catch (e) {
-      if (kDebugMode) print('Error taking picture: $e');
-      restartFeed();
+      if (kDebugMode) debugPrint('Error taking picture: $e');
+      await restartFeed();
       return null;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_controller == null || !_controller!.value.isInitialized) {
+    if (_permissionDenied) {
+      return Container(
+        color: Colors.black,
+        padding: const EdgeInsets.all(24),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.videocam_off_rounded, color: Colors.white70, size: 48),
+              const SizedBox(height: 12),
+              const Text(
+                'Camera permission is required to scan barcodes.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white, fontSize: 15),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () => openAppSettings(),
+                child: const Text('Open App Settings'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_cameraUnavailable) {
+      return Container(
+        color: Colors.black,
+        padding: const EdgeInsets.all(24),
+        child: const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.error_outline_rounded, color: Colors.white70, size: 48),
+              SizedBox(height: 12),
+              Text(
+                'Camera unavailable on this device. Use Manual Search below.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white70, fontSize: 14),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) {
       return Container(
         color: Colors.black,
         child: const Center(child: CircularProgressIndicator(color: AppColors.primary)),
       );
     }
 
-    return widget.builder(context, _controller!);
+    return widget.builder(context, controller);
   }
 }

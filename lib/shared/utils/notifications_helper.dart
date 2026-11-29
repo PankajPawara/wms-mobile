@@ -29,7 +29,7 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
             child: Consumer(
               builder: (context, ref, child) {
                 final notifState = ref.watch(notificationNotifierProvider);
-                final isAdmin = ref.read(authNotifierProvider).user?.role == 'admin';
+                final isAdmin = ref.read(authNotifierProvider).user?.isAdminOrAbove ?? false;
 
                 return Column(
                   children: [
@@ -104,12 +104,12 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                                             Icon(Icons.system_update_rounded, color: AppColors.primary),
                                             SizedBox(width: 10),
                                             Expanded(
-                                              child: Text('Sync Inventory Database?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                                              child: Text('Download Latest Inventory File?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                                             ),
                                           ],
                                         ),
                                         content: Text(
-                                          '${item.message}\n\nWould you like to sync now to get the latest product locations?',
+                                          '${item.message}\n\nWould you like to download the latest Excel inventory file now to update part locations?',
                                           style: const TextStyle(fontSize: 14, height: 1.4),
                                         ),
                                         actions: [
@@ -120,7 +120,7 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                                           FilledButton(
                                             style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
                                             onPressed: () => Navigator.of(ctx, rootNavigator: true).pop(true),
-                                            child: const Text('Sync Now'),
+                                            child: const Text('Download File'),
                                           ),
                                         ],
                                       ),
@@ -136,9 +136,9 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                                             skipCheck: false, 
                                             onProgress: onProgress,
                                           ),
-                                          title: 'Updating Inventory',
-                                          successMessage: 'Database Updated Successfully!',
-                                          errorMessage: 'Update Failed',
+                                          title: 'Downloading File',
+                                          successMessage: 'File Downloaded Successfully!',
+                                          errorMessage: 'Download Failed',
                                         );
                                       }
                                     }
@@ -171,12 +171,20 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                                               ? Icons.lock_reset_rounded
                                               : (item.type == 'APP_UPDATE' || item.type == 'INVENTORY_UPDATE')
                                                   ? Icons.system_update_rounded
-                                                  : Icons.info_outline_rounded,
+                                                  : item.type == 'LOCATION_UPDATE'
+                                                      ? Icons.location_on_outlined
+                                                      : item.type == 'ANNOUNCEMENT'
+                                                          ? Icons.campaign_rounded
+                                                          : Icons.info_outline_rounded,
                                           color: isPasswordRequest
                                               ? AppColors.primary
                                               : (item.type == 'APP_UPDATE' || item.type == 'INVENTORY_UPDATE')
                                                   ? const Color(0xFFD97706)
-                                                  : const Color(0xFF0EA5E9),
+                                                  : item.type == 'LOCATION_UPDATE'
+                                                      ? AppColors.success
+                                                      : item.type == 'ANNOUNCEMENT'
+                                                          ? AppColors.primaryMid
+                                                          : const Color(0xFF0EA5E9),
                                           size: 20,
                                         ),
                                         const SizedBox(width: 8),

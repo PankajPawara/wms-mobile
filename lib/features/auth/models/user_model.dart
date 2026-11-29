@@ -33,7 +33,11 @@ class UserModel {
   }
 
   bool get isAdmin => role == 'admin';
+  bool get isActingAdmin => role == 'acting_admin';
+  bool get isDeveloper => role == 'developer';
+  bool get isAdminOrAbove => isAdmin || isActingAdmin || isDeveloper;
   bool get isStockManager => role == 'stock_manager';
+
   /// Can view and edit the Parts Master DB (descriptions, locations, MRP).
-  bool get canManagePartsMaster => isAdmin || isStockManager;
+  bool get canManagePartsMaster => isAdminOrAbove || isStockManager;
 }

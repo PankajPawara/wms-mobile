@@ -19,6 +19,9 @@ import '../../../core/constants/app_dimensions.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../../core/services/scan_throttle_service.dart';
+import '../../../core/services/scan_analytics_service.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../../core/utils/barcode_util.dart';
 import '../../../core/utils/scan_feedback.dart';
 import '../../../shared/widgets/advanced_search_bar.dart';
@@ -77,8 +80,10 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
 
 
   bool _isDetecting = false;
+  bool _isDisposed = false;
   Timer? _detectionTimer;
   Timer? _notFoundTimer;
+  final ScanThrottleController _throttleController = ScanThrottleController();
 
   // Flash and HDR toggles
   FlashMode _flashMode = FlashMode.off;
@@ -207,6 +212,8 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
 
   @override
   void dispose() {
+    _isDisposed = true;
+    _throttleController.dispose();
     _lightSensorSubscription?.cancel();
     _notFoundTimer?.cancel();
     _pulseController.dispose();
@@ -218,11 +225,12 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
   }
 
   Future<bool> _searchProduct(String rawInput, bool isOcr) async {
-    // Prevent concurrent searches - block during searching OR a notFound cooldown
-    if (_state == _ScanState.searching) return false;
-    if (_state == _ScanState.notFound) return false;
+    if (_isDisposed || !mounted) return false;
+    if (_state == _ScanState.searching || _state == _ScanState.notFound) return false;
+    if (!widget.returnResult && _throttleController.shouldDebounce(rawInput)) {
+      return false;
+    }
 
-    // ── Parse the input using the centralized PartNumberParser ───────────────
     final parsed = PartNumberParser.parse(rawInput);
     final bestCandidate = parsed.ocrCorrected.isNotEmpty
         ? parsed.ocrCorrected
@@ -230,27 +238,35 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
 
     if (widget.returnResult) {
       ScanFeedback.triggerSuccess(ref);
-      if (mounted) Navigator.pop(context, bestCandidate.isNotEmpty ? bestCandidate : rawInput);
+      if (mounted && !_isDisposed) {
+        Navigator.pop(context, bestCandidate.isNotEmpty ? bestCandidate : rawInput);
+      }
       return true;
     }
 
+    final queryCode = bestCandidate.isNotEmpty ? bestCandidate : rawInput;
     setState(() {
-      _scannedBarcode = bestCandidate.isNotEmpty ? bestCandidate : rawInput;
+      _scannedBarcode = queryCode;
       _state = _ScanState.searching;
     });
 
     try {
       final db = ref.read(appDatabaseProvider);
+      final empId = ref.read(authNotifierProvider).user?.employeeId ?? 'UNKNOWN';
+      final localMeta = await db.select(db.inventoryMetas).getSingleOrNull();
+      final invVersion = localMeta?.currentVersion ?? 'v0';
+      if (_isDisposed || !mounted) return false;
+
       List<InventoryData> matches = [];
       String matchedQuery = '';
       String matchMethod = '';
 
-      // ── TIER 1: Exact Match ───────────────────────────────────────────────
+      // ── TIER 1: Parameterized Exact Match (uses SQLite indexes) ──────────
       for (final candidate in parsed.candidates) {
         if (candidate.isEmpty) continue;
+        final upperCand = candidate.trim().toUpperCase();
         final results = await (db.select(db.inventory)
-              ..where((t) => CustomExpression<bool>(
-                  "UPPER(part_no) = '${candidate.replaceAll("'", "''")}' OR UPPER(barcode) = '${candidate.replaceAll("'", "''")}'")))
+              ..where((t) => t.partNo.equals(upperCand) | t.barcode.equals(candidate.trim())))
             .get();
         if (results.isNotEmpty) {
           matches = results;
@@ -260,23 +276,23 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
         }
       }
 
-      // ── TIER 2: Normalized Match (strip all separators, LIKE search) ──────
+      // ── TIER 2: Normalized Stripped Match ────────────────────────────────
       if (matches.isEmpty) {
         for (final candidate in parsed.candidates) {
           if (candidate.isEmpty) continue;
-          final stripped = candidate.replaceAll(RegExp(r'[-.\s]'), '');
+          final stripped = candidate.toUpperCase().replaceAll(RegExp(r'[-.\s]'), '');
           if (stripped.length < 5) continue;
-          final results = await (db.select(db.inventory)
-                ..where((t) => CustomExpression<bool>(
-                    "REPLACE(REPLACE(UPPER(part_no),'-',''),' ','') LIKE '%$stripped%' OR REPLACE(REPLACE(UPPER(barcode),'-',''),' ','') LIKE '%$stripped%'")))
+          final like = '%${stripped.substring(0, stripped.length >= 6 ? 5 : stripped.length)}%';
+          final preFiltered = await (db.select(db.inventory)
+                ..where((t) => t.partNo.like(like) | t.barcode.like(like)))
               .get();
+          final results = preFiltered.where((r) {
+            final pn = r.partNo.toUpperCase().replaceAll(RegExp(r'[-.\s]'), '');
+            final bc = r.barcode.toUpperCase().replaceAll(RegExp(r'[-.\s]'), '');
+            return pn.contains(stripped) || bc.contains(stripped);
+          }).toList();
           if (results.isNotEmpty) {
-            // Prefer exact stripped match over LIKE
-            final exactStripped = results.where((r) {
-              final pn =
-                  r.partNo.toUpperCase().replaceAll(RegExp(r'[-.\s]'), '');
-              return pn == stripped;
-            }).toList();
+            final exactStripped = results.where((r) => r.partNo.toUpperCase().replaceAll(RegExp(r'[-.\s]'), '') == stripped).toList();
             matches = exactStripped.isNotEmpty ? exactStripped : results;
             matchedQuery = candidate;
             matchMethod = 'normalized';
@@ -286,34 +302,29 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
       }
 
       // ── TIER 3: OCR Corrected Match ───────────────────────────────────────
-      if (matches.isEmpty) {
-        final corrected = parsed.ocrCorrected;
-        if (corrected.isNotEmpty) {
-          // SQL-level O→0 replacement + LIKE
-          final correctedQuery = corrected.replaceAll("'", "''");
-          final results = await (db.select(db.inventory)
-                ..where((t) => CustomExpression<bool>(
-                    "REPLACE(UPPER(part_no),'O','0') LIKE '%${correctedQuery.replaceAll('O', '0')}%' OR REPLACE(UPPER(barcode),'O','0') LIKE '%${correctedQuery.replaceAll('O', '0')}%'")))
-              .get();
-          if (results.isNotEmpty) {
-            matches = results;
-            matchedQuery = corrected;
-            matchMethod = 'ocr_corrected';
-          }
+      if (matches.isEmpty && parsed.ocrCorrected.isNotEmpty) {
+        final correctedNorm = parsed.ocrCorrected.toUpperCase().replaceAll('O', '0');
+        final allParts = await db.select(db.inventory).get();
+        final results = allParts.where((r) {
+          final pn = r.partNo.toUpperCase().replaceAll('O', '0');
+          final bc = r.barcode.toUpperCase().replaceAll('O', '0');
+          return pn.contains(correctedNorm) || bc.contains(correctedNorm);
+        }).toList();
+        if (results.isNotEmpty) {
+          matches = results;
+          matchedQuery = parsed.ocrCorrected;
+          matchMethod = 'ocr_corrected';
         }
       }
 
-      // ── TIER 4: Fuzzy Candidate Match (BarcodeUtil.findBestMatch) ─────────
+      // ── TIER 4: Fuzzy Candidate Match (OCR only) ──────────────────────────
       if (matches.isEmpty && isOcr) {
         final allParts = await db.select(db.inventory).get();
         final partNumbersList = allParts.map((e) => e.partNo).toList();
         for (final candidate in parsed.candidates) {
-          final bestMatch =
-              BarcodeUtil.findBestMatch(candidate, partNumbersList);
+          final bestMatch = BarcodeUtil.findBestMatch(candidate, partNumbersList);
           if (bestMatch != null) {
-            final results = await (db.select(db.inventory)
-                  ..where((t) => t.partNo.equals(bestMatch)))
-                .get();
+            final results = await (db.select(db.inventory)..where((t) => t.partNo.equals(bestMatch))).get();
             if (results.isNotEmpty) {
               matches = results;
               matchedQuery = bestMatch;
@@ -324,7 +335,6 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
         }
       }
 
-      // ── Filter out sub-matches to prefer the most exact hit ──────────────
       if (matches.length > 1) {
         final mq = matchedQuery.replaceAll(RegExp(r'[-.\s]'), '');
         final exactMatches = matches.where((m) {
@@ -335,7 +345,9 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
         if (exactMatches.isNotEmpty) matches = exactMatches;
       }
 
-      // ── Handle local DB match ─────────────────────────────────────────────
+      if (_isDisposed || !mounted) return false;
+
+      // ── Handle Local Match ────────────────────────────────────────────────
       if (matches.isNotEmpty) {
         ScanFeedback.triggerSuccess(ref);
         _addRecordToHistory({
@@ -344,111 +356,143 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
           'location': _formatLocation(matches.first.location),
           'stock': matches.first.stock,
         });
-        if (!mounted) return true;
+        unawaited(ref.read(scanAnalyticsServiceProvider).recordScanEvent(
+              employeeId: empId,
+              barcodeValue: rawInput,
+              partNo: matches.first.partNo,
+              lookupSource: 'local',
+              resultStatus: 'found',
+              inventoryVersion: invVersion,
+            ));
+
+        if (!mounted || _isDisposed) return true;
         if (matches.length == 1) {
           final match = matches.first;
-          final product = {
-            'partNo': match.partNo,
-            'description': match.description ?? '',
-            'location': _formatLocation(match.location),
-            'locationLabel': 'Location: ',
-            'area': 'MAIN WAREHOUSE',
-            'multipleLocations': false,
-            'matchMethod': matchMethod,
-          };
-          setState(() => _state = _ScanState.scanning);
-          if (mounted) setState(() { _foundProduct = product; _state = _ScanState.found; });
+          setState(() {
+            _foundProduct = {
+              'partNo': match.partNo,
+              'description': match.description ?? '',
+              'location': _formatLocation(match.location),
+              'locationLabel': 'Location: ',
+              'area': 'MAIN WAREHOUSE',
+              'multipleLocations': false,
+              'matchMethod': matchMethod,
+              'price': match.price,
+              'stock': match.stock,
+              'barcode': match.barcode,
+            };
+            _state = _ScanState.found;
+          });
         } else {
-          setState(() => _state = _ScanState.scanning);
-          if (mounted) setState(() { _multipleLocationsList = matches; _state = _ScanState.multipleLocations; });
+          setState(() {
+            _multipleLocationsList = matches;
+            _state = _ScanState.multipleLocations;
+          });
         }
         return true;
       }
 
-      // ── API Fallback ──────────────────────────────────────────────────────
-      try {
-        // To save latency and avoid spamming the backend with OCR false positives,
-        // we only perform the API fallback for explicit barcodes.
-        if (!isOcr) {
+      // ── Throttled Server Fallback (explicit barcodes only) ─────────────────
+      if (!isOcr) {
+        try {
           final api = ref.read(apiClientProvider);
-          final queryForApi =
-              parsed.ocrCorrected.isNotEmpty ? parsed.ocrCorrected : rawInput;
-          final response = await api
-              .get(ApiEndpoints.inventoryBarcode(queryForApi))
-              .timeout(const Duration(seconds: 5));
-          final data = response['data'] as Map<String, dynamic>?;
-          final product = data?['product'] as Map<String, dynamic>?;
+          final queryForApi = parsed.ocrCorrected.isNotEmpty ? parsed.ocrCorrected : rawInput;
+          final product = await _throttleController.enqueueLookup<Map<String, dynamic>?>(
+            queryForApi,
+            () async {
+              final response = await api.get(ApiEndpoints.inventoryBarcode(Uri.encodeComponent(queryForApi)));
+              final data = response['data'] as Map<String, dynamic>?;
+              return data?['product'] as Map<String, dynamic>?;
+            },
+          );
+
+          if (_isDisposed || !mounted) return false;
 
           if (product != null) {
             ScanFeedback.triggerSuccess(ref);
+            final partNo = (product['part_no'] ?? '').toString();
+            final loc = _formatLocation(product['location']?.toString());
             _addRecordToHistory({
-              'partNo': product['part_no'] ?? '',
+              'partNo': partNo,
               'description': product['description'] ?? '',
-              'location': _formatLocation(product['location']),
+              'location': loc,
               'stock': product['stock'] ?? 0,
             });
-            if (!mounted) return true;
-            final productInfo = {
-              'partNo': product['part_no'] ?? '',
-              'description': product['description'] ?? '',
-              'location': _formatLocation(product['location']),
-              'locationLabel': 'Location: ',
-              'area': 'MAIN WAREHOUSE',
-              'multipleLocations': false,
-              'matchMethod': 'api',
-            };
-            setState(() => _state = _ScanState.scanning);
-            if (mounted) setState(() { _foundProduct = productInfo; _state = _ScanState.found; });
+            unawaited(ref.read(scanAnalyticsServiceProvider).recordScanEvent(
+                  employeeId: empId,
+                  barcodeValue: rawInput,
+                  partNo: partNo,
+                  lookupSource: 'server',
+                  resultStatus: 'found',
+                  inventoryVersion: invVersion,
+                ));
+
+            if (!mounted || _isDisposed) return true;
+            setState(() {
+              _foundProduct = {
+                'partNo': partNo,
+                'description': product['description'] ?? '',
+                'location': loc,
+                'locationLabel': 'Location: ',
+                'area': 'MAIN WAREHOUSE',
+                'multipleLocations': false,
+                'matchMethod': 'api',
+                'price': product['price'] ?? 0.0,
+                'stock': product['stock'] ?? 0,
+                'barcode': product['barcode'] ?? rawInput,
+              };
+              _state = _ScanState.found;
+            });
             return true;
           }
+        } catch (_) {
+          // Offline / rate-limit fallback -> proceed cleanly to not-found UI
         }
-      } catch (_) {
-        // API failed, fall through to not-found handling
       }
 
       // ── Not Found ─────────────────────────────────────────────────────────
+      if (_isDisposed || !mounted) return false;
       if (isOcr) {
-        // Silently ignore OCR mismatches (likely random text false positives)
-        // so the camera keeps scanning smoothly without locking the user out.
-        if (mounted) {
-          setState(() {
-            _scannedBarcode = '';
-            _state = _ScanState.scanning;
-          });
-        }
+        setState(() {
+          _scannedBarcode = '';
+          _state = _ScanState.scanning;
+        });
         return false;
       }
 
-      if (!mounted) return true;
+      unawaited(ref.read(scanAnalyticsServiceProvider).recordScanEvent(
+            employeeId: empId,
+            barcodeValue: rawInput,
+            partNo: null,
+            lookupSource: 'local',
+            resultStatus: 'not_found',
+            inventoryVersion: invVersion,
+          ));
       ScanFeedback.triggerError(ref);
-      _showNotFoundInline(bestCandidate.isNotEmpty ? bestCandidate : rawInput);
+      _showNotFoundInline(queryCode);
       return true;
-    } catch (e) {
+    } catch (_) {
+      if (_isDisposed || !mounted) return false;
       if (isOcr) {
-        if (mounted) {
-          setState(() {
-            _scannedBarcode = '';
-            _state = _ScanState.scanning;
-          });
-        }
+        setState(() {
+          _scannedBarcode = '';
+          _state = _ScanState.scanning;
+        });
         return false;
       }
-      
-      if (!mounted) return true;
       ScanFeedback.triggerError(ref);
       _showNotFoundInline(rawInput);
       return true;
     }
   }
 
-  /// Show "not found" inline (no dialog) and auto-reset after 3 seconds.
   void _showNotFoundInline(String scannedCode) {
     _notFoundTimer?.cancel();
+    if (_isDisposed || !mounted) return;
     setState(() {
-      _scannedBarcode = '';
-      _state = _ScanState.scanning;
+      _scannedBarcode = scannedCode;
+      _state = _ScanState.notFound;
     });
-    setState(() => _state = _ScanState.notFound);
   }
 
   void _setTorch(bool turnOn) {
@@ -1060,8 +1104,8 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
                 child: Text(
                   '"$_scannedBarcode" was not found.\nReturning to scanner in 3 seconds…',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 14, color: Colors.black54, height: 1.5),
+                  style: TextStyle(
+                      fontSize: 14, color: Theme.of(context).colorScheme.onSurfaceVariant, height: 1.5),
                 ),
               ),
               const SizedBox(height: 32),
