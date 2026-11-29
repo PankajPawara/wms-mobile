@@ -351,31 +351,23 @@ class _AdminEmployeesScreenState extends ConsumerState<AdminEmployeesScreen> {
                   decoration: const InputDecoration(labelText: 'Address', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: selectedRole,
-                        decoration: const InputDecoration(labelText: 'Role', border: OutlineInputBorder()),
-                        items: _roles
-                            .map((r) => DropdownMenuItem(value: r, child: Text(_roleLabel(r))))
-                            .toList(),
-                        onChanged: (v) => setModalState(() => selectedRole = v ?? 'picker'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: selectedStatus == 'inactive' ? 'inactive' : 'active',
-                        decoration: const InputDecoration(labelText: 'Status', border: OutlineInputBorder()),
-                        items: const [
-                          DropdownMenuItem(value: 'active', child: Text('ACTIVE')),
-                          DropdownMenuItem(value: 'inactive', child: Text('INACTIVE')),
-                        ],
-                        onChanged: (v) => setModalState(() => selectedStatus = v ?? 'active'),
-                      ),
-                    ),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedRole,
+                  decoration: const InputDecoration(labelText: 'Role', border: OutlineInputBorder()),
+                  items: _roles
+                      .map((r) => DropdownMenuItem(value: r, child: Text(_roleLabel(r))))
+                      .toList(),
+                  onChanged: (v) => setModalState(() => selectedRole = v ?? 'picker'),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedStatus == 'inactive' ? 'inactive' : 'active',
+                  decoration: const InputDecoration(labelText: 'Status', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: 'active', child: Text('ACTIVE')),
+                    DropdownMenuItem(value: 'inactive', child: Text('INACTIVE')),
                   ],
+                  onChanged: (v) => setModalState(() => selectedStatus = v ?? 'active'),
                 ),
                 if (formErr != null) ...[
                   const SizedBox(height: 8),

@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -25,6 +26,13 @@ import '../../shared/widgets/app_bottom_nav.dart';
 import 'auth_listenable.dart';
 
 part 'app_router.g.dart';
+
+Widget _opaqueShellPage(BuildContext context, Widget child) {
+  return Material(
+    color: Theme.of(context).scaffoldBackgroundColor,
+    child: child,
+  );
+}
 
 @Riverpod(keepAlive: true)
 GoRouter appRouter(AppRouterRef ref) {
@@ -78,7 +86,10 @@ GoRouter appRouter(AppRouterRef ref) {
         routes: [
           GoRoute(
             path: '/home',
-            pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: const HomeScreen()),
+            pageBuilder: (context, state) => NoTransitionPage(
+              key: state.pageKey,
+              child: _opaqueShellPage(context, const HomeScreen()),
+            ),
           ),
           GoRoute(
             path: '/scan-to-find',
@@ -86,9 +97,12 @@ GoRouter appRouter(AppRouterRef ref) {
               final extra = state.extra as Map<String, dynamic>?;
               return NoTransitionPage(
                 key: state.pageKey,
-                child: ScanToFindScreen(
-                  initialManualMode: false,
-                  returnResult: extra?['returnResult'] as bool? ?? false,
+                child: _opaqueShellPage(
+                  context,
+                  ScanToFindScreen(
+                    initialManualMode: false,
+                    returnResult: extra?['returnResult'] as bool? ?? false,
+                  ),
                 ),
               );
             },
@@ -99,47 +113,86 @@ GoRouter appRouter(AppRouterRef ref) {
               final extra = state.extra as Map<String, dynamic>?;
               return NoTransitionPage(
                 key: state.pageKey,
-                child: ScanToFindScreen(
-                  initialManualMode: true,
-                  initialQuery: extra?['initialQuery'] as String?,
+                child: _opaqueShellPage(
+                  context,
+                  ScanToFindScreen(
+                    initialManualMode: true,
+                    initialQuery: extra?['initialQuery'] as String?,
+                  ),
                 ),
               );
             },
           ),
           GoRoute(
             path: '/notices',
-            pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: const NoticesScreen()),
+            pageBuilder: (context, state) => NoTransitionPage(
+              key: state.pageKey,
+              child: _opaqueShellPage(context, const NoticesScreen()),
+            ),
           ),
           GoRoute(
             path: '/requests/new',
-            builder: (_, state) => EmployeeRequestScreen(
-              initialType: state.uri.queryParameters['type'] ?? 'general',
-              initialDate: state.uri.queryParameters['date'],
+            builder: (context, state) => _opaqueShellPage(
+              context,
+              EmployeeRequestScreen(
+                initialType: state.uri.queryParameters['type'] ?? 'general',
+                initialDate: state.uri.queryParameters['date'],
+              ),
             ),
           ),
-          GoRoute(path: '/attendance', builder: (_, __) => const AttendanceCalendarScreen()),
+          GoRoute(
+            path: '/attendance',
+            builder: (context, __) => _opaqueShellPage(context, const AttendanceCalendarScreen()),
+          ),
           GoRoute(
             path: '/settings',
-            pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: const SettingsScreen()),
+            pageBuilder: (context, state) => NoTransitionPage(
+              key: state.pageKey,
+              child: _opaqueShellPage(context, const SettingsScreen()),
+            ),
           ),
           GoRoute(
             path: '/settings/attendance-reminder',
-            builder: (_, __) => const AttendanceReminderScreen(),
+            builder: (context, __) => _opaqueShellPage(context, const AttendanceReminderScreen()),
           ),
-          GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen()),
+          GoRoute(
+            path: '/profile',
+            builder: (context, __) => _opaqueShellPage(context, const ProfileScreen()),
+          ),
           GoRoute(
             path: '/parts-master',
-            pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: const PartsMasterScreen()),
+            pageBuilder: (context, state) => NoTransitionPage(
+              key: state.pageKey,
+              child: _opaqueShellPage(context, const PartsMasterScreen()),
+            ),
           ),
-          GoRoute(path: '/diagnostics', builder: (_, __) => const DiagnosticsScreen()),
+          GoRoute(
+            path: '/diagnostics',
+            builder: (context, __) => _opaqueShellPage(context, const DiagnosticsScreen()),
+          ),
           GoRoute(
             path: '/admin/more',
-            pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: const AdminMoreScreen()),
+            pageBuilder: (context, state) => NoTransitionPage(
+              key: state.pageKey,
+              child: _opaqueShellPage(context, const AdminMoreScreen()),
+            ),
           ),
-          GoRoute(path: '/admin/upload', builder: (_, __) => const AdminUploadScreen()),
-          GoRoute(path: '/admin/employees', builder: (_, __) => const AdminEmployeesScreen()),
-          GoRoute(path: '/admin/announcements', builder: (_, __) => const AdminAnnouncementsScreen()),
-          GoRoute(path: '/admin/scan-activity', builder: (_, __) => const AdminScanActivityScreen()),
+          GoRoute(
+            path: '/admin/upload',
+            builder: (context, __) => _opaqueShellPage(context, const AdminUploadScreen()),
+          ),
+          GoRoute(
+            path: '/admin/employees',
+            builder: (context, __) => _opaqueShellPage(context, const AdminEmployeesScreen()),
+          ),
+          GoRoute(
+            path: '/admin/announcements',
+            builder: (context, __) => _opaqueShellPage(context, const AdminAnnouncementsScreen()),
+          ),
+          GoRoute(
+            path: '/admin/scan-activity',
+            builder: (context, __) => _opaqueShellPage(context, const AdminScanActivityScreen()),
+          ),
         ],
       ),
     ],

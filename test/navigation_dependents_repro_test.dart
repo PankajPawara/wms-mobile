@@ -267,4 +267,58 @@ void main() {
 
     expect(tester.takeException(), null);
   });
+
+  testWidgets('Admin More menu pushes opaque child routes without background bleed-through', (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    await db.into(db.inventoryMetas).insert(
+          InventoryMetasCompanion.insert(
+            currentVersion: 'v1',
+            originalFilename: const drift.Value('test.xlsx'),
+            lastUpdated: DateTime.now().toIso8601String(),
+            totalProducts: 1,
+          ),
+        );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(_FakeApi()),
+          authNotifierProvider.overrideWith(() => _FakeAuth(role: 'admin')),
+          notificationNotifierProvider.overrideWith(_FakeNotif.new),
+        ],
+        child: Consumer(
+          builder: (context, ref, _) {
+            final router = ref.watch(appRouterProvider);
+            return MaterialApp.router(routerConfig: router);
+          },
+        ),
+      ),
+    );
+
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Open Admin More tab
+    await tester.tap(find.text('More').last);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Employee Management'), findsOneWidget);
+    expect(find.text('Upload Excel File'), findsOneWidget);
+
+    // Push Employee Management on top of Admin More
+    await tester.tap(find.text('Employee Management'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Admin More list items behind the pushed route must NOT be hit-testable/bleeding through
+    expect(find.text('Upload Excel File').hitTestable(), findsNothing);
+    expect(find.byIcon(Icons.person_add_alt_1_rounded).hitTestable(), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 50));
+    await db.close();
+
+    expect(tester.takeException(), null);
+  });
 }
