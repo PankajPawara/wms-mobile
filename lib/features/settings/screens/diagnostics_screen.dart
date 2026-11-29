@@ -185,13 +185,20 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     final statusColor = _syncStatus == 'success'
         ? AppColors.success
-        : (_syncStatus == 'failed' ? AppColors.danger : AppColors.textSecondary);
+        : (_syncStatus == 'failed' ? AppColors.danger : colorScheme.onSurfaceVariant);
     final statusLabel = _syncStatus.toUpperCase();
+    final primaryAccent = AppColors.adaptivePrimary(context);
+    final cardDecoration = BoxDecoration(
+      color: colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+      border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.6)),
+    );
 
     return Scaffold(
-        backgroundColor: const Color(0xFFF3F4F6),
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         body: ListView(
           padding: const EdgeInsets.all(AppDimensions.md),
           children: [
@@ -199,10 +206,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
             const _SectionHeader(title: 'SYNC HEALTH LOGS'),
             Container(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-              ),
+              decoration: cardDecoration,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -213,7 +217,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.1),
+                          color: statusColor.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
@@ -227,7 +231,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Last Execution Time:', style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                      Text('Last Execution Time:', style: TextStyle(fontSize: 13, color: colorScheme.onSurfaceVariant)),
                       Text(
                         DateTime.tryParse(_syncTime) != null
                             ? DateFormat('dd/MM/yyyy hh:mm a').format(DateTime.parse(_syncTime).toLocal())
@@ -246,9 +250,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                       padding: const EdgeInsets.all(12),
                       constraints: const BoxConstraints(maxHeight: 140),
                       decoration: BoxDecoration(
-                        color: AppColors.dangerLight,
+                        color: AppColors.adaptiveTint(context, AppColors.dangerLight, AppColors.danger),
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.danger.withValues(alpha: 0.2)),
+                        border: Border.all(color: AppColors.danger.withValues(alpha: 0.25)),
                       ),
                       child: SingleChildScrollView(
                         child: Text(
@@ -267,7 +271,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Downloaded File:', style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                      Text('Downloaded File:', style: TextStyle(fontSize: 13, color: colorScheme.onSurfaceVariant)),
                       Flexible(
                         child: Text(
                           '$_downloadedFilename ($_versionLabel)',
@@ -301,7 +305,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                               icon: const Icon(Icons.upload_file_rounded),
                               label: const Text('Upload Excel File'),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFD97706),
+                                backgroundColor: AppColors.warning,
                                 foregroundColor: Colors.white,
                                 elevation: 0,
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -320,10 +324,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
             const _SectionHeader(title: 'SQLITE STATS'),
             Container(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-              ),
+              decoration: cardDecoration,
               child: Row(
                 children: [
                   _CountBadge(label: 'Catalog', count: _inventoryCount, icon: Icons.inventory_2_rounded),
@@ -338,10 +339,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
             const _SectionHeader(title: 'SQLITE INVENTORY VIEWER (10 PER PAGE)'),
             Container(
               padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-              ),
+              decoration: cardDecoration,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -359,7 +357,11 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                             contentPadding: const EdgeInsets.all(10),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: Colors.grey.shade300),
+                              borderSide: BorderSide(color: colorScheme.outlineVariant),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(color: colorScheme.outlineVariant),
                             ),
                           ),
                           onSubmitted: (_) => _onSearchSubmit(),
@@ -460,12 +462,12 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                       child: Center(child: CircularProgressIndicator()),
                     ),
                   ] else if (_catalogItems.isEmpty) ...[
-                    const SizedBox(
+                    SizedBox(
                       height: 150,
                       child: Center(
                         child: Text(
                           'No inventory parts found matching criteria.',
-                          style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                          style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13),
                         ),
                       ),
                     ),
@@ -486,18 +488,26 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                                 children: [
                                   Text(
                                     item.partNo,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppColors.textPrimary),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                      color: colorScheme.onSurface,
+                                    ),
                                   ),
                                   const Spacer(),
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: AppColors.primaryLight,
+                                      color: AppColors.adaptiveTint(context, AppColors.primaryLight, AppColors.primary),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
                                       item.location,
-                                      style: const TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.bold),
+                                      style: TextStyle(
+                                        color: primaryAccent,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -506,13 +516,13 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                               if (item.description != null && item.description!.isNotEmpty)
                                 Text(
                                   item.description!,
-                                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                                  style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 12),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               Text(
                                 'Barcode: ${item.barcode}',
-                                style: const TextStyle(color: Colors.grey, fontSize: 11),
+                                style: TextStyle(color: colorScheme.onSurfaceVariant.withValues(alpha: 0.78), fontSize: 11),
                               ),
                             ],
                           ),
@@ -533,17 +543,17 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                                 }
                               : null,
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: AppColors.textPrimary,
+                            backgroundColor: colorScheme.surfaceContainerHighest,
+                            foregroundColor: colorScheme.onSurface,
                             elevation: 0,
-                            side: BorderSide(color: Colors.grey.shade300),
+                            side: BorderSide(color: colorScheme.outlineVariant),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                           ),
                           child: const Text('Previous'),
                         ),
                         Text(
                           'Page $_currentPage of ${((_totalCatalogItems - 1) / 10).floor() + 1}',
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: colorScheme.onSurfaceVariant),
                         ),
                         ElevatedButton(
                           onPressed: _currentPage * 10 < _totalCatalogItems
@@ -553,10 +563,10 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                                 }
                               : null,
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: AppColors.textPrimary,
+                            backgroundColor: colorScheme.surfaceContainerHighest,
+                            foregroundColor: colorScheme.onSurface,
                             elevation: 0,
-                            side: BorderSide(color: Colors.grey.shade300),
+                            side: BorderSide(color: colorScheme.outlineVariant),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                           ),
                           child: const Text('Next'),
@@ -583,10 +593,10 @@ class _SectionHeader extends StatelessWidget {
       padding: const EdgeInsets.only(left: 4, bottom: 8),
       child: Text(
         title,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.bold,
-          color: AppColors.textSecondary,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
           letterSpacing: 0.8,
         ),
       ),
@@ -607,19 +617,20 @@ class _CountBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Expanded(
       child: Column(
         children: [
-          Icon(icon, color: AppColors.primary, size: 24),
+          Icon(icon, color: AppColors.adaptivePrimary(context), size: 24),
           const SizedBox(height: 6),
           Text(
             count.toString(),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: colorScheme.onSurface),
           ),
           const SizedBox(height: 2),
           Text(
             label,
-            style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+            style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),
         ],
@@ -643,23 +654,28 @@ class _DropdownSelector<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.w600)),
+        Text(
+          label,
+          style: TextStyle(fontSize: 10, color: colorScheme.onSurfaceVariant, fontWeight: FontWeight.w600),
+        ),
         const SizedBox(height: 4),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8),
           height: 34,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: Colors.grey.shade300),
-            color: Colors.white,
+            border: Border.all(color: colorScheme.outlineVariant),
+            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
           ),
           child: DropdownButtonHideUnderline(
             child: DropdownButton<T>(
               value: value,
-              style: const TextStyle(fontSize: 12, color: AppColors.textPrimary, fontWeight: FontWeight.w500),
+              dropdownColor: colorScheme.surfaceContainerHigh,
+              style: TextStyle(fontSize: 12, color: colorScheme.onSurface, fontWeight: FontWeight.w500),
               items: items.entries.map((e) {
                 return DropdownMenuItem<T>(
                   value: e.key,

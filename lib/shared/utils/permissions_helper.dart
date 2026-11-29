@@ -1,23 +1,40 @@
-﻿import 'package:permission_handler/permission_handler.dart';
-import 'package:flutter/foundation.dart';
-import 'dart:io';
+﻿import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+bool _isRequestingPermissions = false;
+
+/// Requests essential runtime permissions (Notifications, Camera, Media/Storage)
+/// sequentially via a single OS batch so prompts are never dropped or overlapped.
 Future<void> requestAppPermissions() async {
+  if (_isRequestingPermissions) return;
+  _isRequestingPermissions = true;
+
   try {
-    await Permission.notification.request();
-    await Permission.camera.request();
-    
-    if (Platform.isAndroid) {
-      // For Android 13+ use photos, for older use storage
-      await Permission.photos.request();
-      await Permission.storage.request();
-    } else {
-      await Permission.storage.request();
-      await Permission.photos.request();
+    final candidates = <Permission>[
+      Permission.notification,
+      Permission.camera,
+      if (Platform.isAndroid || Platform.isIOS) Permission.photos,
+      if (Platform.isAndroid) Permission.storage,
+    ];
+
+    final toRequest = <Permission>[];
+    for (final perm in candidates) {
+      final status = await perm.status;
+      if (status.isDenied) {
+        toRequest.add(perm);
+      }
+    }
+
+    if (toRequest.isNotEmpty) {
+      await toRequest.request();
     }
   } catch (e) {
     if (kDebugMode) {
-      print('Error requesting permissions: ');
+      debugPrint('[Permissions] Error requesting app permissions: $e');
     }
+  } finally {
+    _isRequestingPermissions = false;
   }
 }

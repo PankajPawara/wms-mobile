@@ -40,14 +40,27 @@ class ApiEndpoints {
   static const String scanMySummary = '/scans/my-summary';
   static const String scanReport = '/scans/report';
 
-  // Announcements
+  // Announcements & Unified Communications
   static const String announcements = '/announcements';
   static String announcementById(String id) => '/announcements/$id';
   static String announcementRead(String id) => '/announcements/$id/read';
   static const String announcementsAdminAll = '/announcements/admin/all';
   static String announcementPublish(String id) => '/announcements/$id/publish';
+  static String announcementCancel(String id) => '/announcements/$id/cancel';
   static String announcementArchive(String id) => '/announcements/$id/archive';
   static String announcementResendPush(String id) => '/announcements/$id/resend-push';
+
+  static const String communications = '/communications';
+  static String communicationRead(String source, String id) => '/communications/$source/$id/read';
+  static const String communicationsReadBatch = '/communications/read-batch';
+  static const String communicationsReadAll = '/communications/read-all';
+
+  // Employee Requests (Admins only recipient)
+  static const String requests = '/requests';
+  static const String requestsMy = '/requests/my';
+  static String requestById(String id) => '/requests/$id';
+  static String requestRespond(String id) => '/requests/$id/respond';
+  static String requestRead(String id) => '/requests/$id/read';
 
   // Personal Attendance Tracker
   static const String attendanceMy = '/attendance/my';
@@ -56,6 +69,11 @@ class ApiEndpoints {
   static const String syncStatus = '/sync/status';
   static const String syncPartsMaster = '/sync/parts-master';
   static String syncPartsMasterItem(String partNo) => '/sync/parts-master/${Uri.encodeComponent(partNo)}';
+
+  // Notifications & Password Reset
+  static const String notifications = '/notifications';
+  static const String resetRequest = '/notifications/reset-request';
+  static String resetRequestStatus(String id) => '/notifications/reset-request/$id/status';
 
   // System
   static const String systemHealth = '/system/health';

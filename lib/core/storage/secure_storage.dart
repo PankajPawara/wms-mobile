@@ -10,6 +10,10 @@ class SecureStorage {
   static const _employeeIdKey = 'wms_employee_id';
   static const _roleKey = 'wms_role';
   static const _userNameKey = 'wms_user_name';
+  static const _pendingResetIdKey = 'wms_pending_reset_id';
+  static const _pendingResetSecretKey = 'wms_pending_reset_secret';
+  static const _pendingResetEmpKey = 'wms_pending_reset_emp';
+  static const _pendingResetNotifiedStatusKey = 'wms_pending_reset_notified_status';
 
   final FlutterSecureStorage _storage;
 
@@ -63,7 +67,64 @@ class SecureStorage {
     return await _storage.read(key: 'wms_local_inventory_version') ?? 'v0';
   }
 
-  Future<void> clearAll() => _storage.deleteAll();
+  Future<void> savePendingResetRequest({
+    required String requestId,
+    required String requestSecret,
+    required String employeeId,
+    String notifiedStatus = '',
+  }) async {
+    await Future.wait([
+      _storage.write(key: _pendingResetIdKey, value: requestId),
+      _storage.write(key: _pendingResetSecretKey, value: requestSecret),
+      _storage.write(key: _pendingResetEmpKey, value: employeeId),
+      _storage.write(key: _pendingResetNotifiedStatusKey, value: notifiedStatus),
+    ]);
+  }
+
+  Future<Map<String, String>?> getPendingResetRequest() async {
+    final results = await Future.wait([
+      _storage.read(key: _pendingResetIdKey),
+      _storage.read(key: _pendingResetSecretKey),
+      _storage.read(key: _pendingResetEmpKey),
+      _storage.read(key: _pendingResetNotifiedStatusKey),
+    ]);
+    final id = results[0];
+    final secret = results[1];
+    final emp = results[2];
+    if (id == null || id.isEmpty || secret == null || secret.isEmpty) {
+      return null;
+    }
+    return {
+      'requestId': id,
+      'requestSecret': secret,
+      'employeeId': emp ?? '',
+      'notifiedStatus': results[3] ?? '',
+    };
+  }
+
+  Future<void> setPendingResetNotifiedStatus(String status) =>
+      _storage.write(key: _pendingResetNotifiedStatusKey, value: status);
+
+  Future<void> clearPendingResetRequest() async {
+    await Future.wait([
+      _storage.delete(key: _pendingResetIdKey),
+      _storage.delete(key: _pendingResetSecretKey),
+      _storage.delete(key: _pendingResetEmpKey),
+      _storage.delete(key: _pendingResetNotifiedStatusKey),
+    ]);
+  }
+
+  Future<void> clearAll() async {
+    await Future.wait([
+      _storage.delete(key: _tokenKey),
+      _storage.delete(key: _userIdKey),
+      _storage.delete(key: _employeeIdKey),
+      _storage.delete(key: _userNameKey),
+      _storage.delete(key: _roleKey),
+      _storage.delete(key: 'wms_login_time'),
+      _storage.delete(key: 'wms_local_inventory_version'),
+    ]);
+  }
 
   Future<bool> isLoggedIn() async {
     final token = await getToken();

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../../core/providers/page_cache_provider.dart';
 
 class AdminEmployeesScreen extends ConsumerStatefulWidget {
   const AdminEmployeesScreen({super.key});
@@ -32,7 +33,17 @@ class _AdminEmployeesScreenState extends ConsumerState<AdminEmployeesScreen> {
   @override
   void initState() {
     super.initState();
-    _loadUsers();
+    final cached = ref.read(adminEmployeesCacheProvider);
+    if (cached != null) {
+      _users = cached.users;
+      _onlineIds = cached.onlineIds;
+      _loading = false;
+      if (DateTime.now().difference(cached.syncedAt) >= const Duration(seconds: 60)) {
+        _loadUsers(silent: true);
+      }
+    } else {
+      _loadUsers();
+    }
   }
 
   @override
@@ -41,14 +52,15 @@ class _AdminEmployeesScreenState extends ConsumerState<AdminEmployeesScreen> {
     super.dispose();
   }
 
-  Future<void> _loadUsers() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _loadUsers({bool silent = false}) async {
+    if (!silent || _users.isEmpty) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final api = ref.read(apiClientProvider);
-      // Primary: GET /users works across both V1 and V2 backend schemas
       final res = await api.get(ApiEndpoints.users, queryParams: {'limit': 200});
       final rawData = res['data'];
       final List<dynamic> list = rawData is List
@@ -59,7 +71,6 @@ class _AdminEmployeesScreenState extends ConsumerState<AdminEmployeesScreen> {
 
       final parsedUsers = list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
 
-      // Best-effort online presence enrichment when V2 backend is active
       final nextOnlineIds = <String>{};
       for (final u in parsedUsers) {
         if (u['is_online'] == true) {
@@ -74,9 +85,13 @@ class _AdminEmployeesScreenState extends ConsumerState<AdminEmployeesScreen> {
           final oid = (o['_id'] ?? o['id'] ?? '').toString();
           if (oid.isNotEmpty) nextOnlineIds.add(oid);
         }
-      } catch (_) {
-        // Ignore if server doesn't expose /users/presence yet
-      }
+      } catch (_) {}
+
+      ref.read(adminEmployeesCacheProvider.notifier).state = AdminEmployeesCache(
+        users: parsedUsers,
+        onlineIds: nextOnlineIds,
+        syncedAt: DateTime.now(),
+      );
 
       if (!mounted) return;
       setState(() {
@@ -88,7 +103,7 @@ class _AdminEmployeesScreenState extends ConsumerState<AdminEmployeesScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Could not load employees: $e';
+        if (_users.isEmpty) _error = 'Could not load employees: $e';
       });
     }
   }
@@ -418,8 +433,8 @@ class _AdminEmployeesScreenState extends ConsumerState<AdminEmployeesScreen> {
                                       backgroundColor: AppColors.primary.withValues(alpha: 0.12),
                                       child: Text(
                                         avatarChar,
-                                        style: const TextStyle(
-                                          color: AppColors.primary,
+                                        style: TextStyle(
+                                          color: AppColors.adaptivePrimary(context),
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
@@ -431,9 +446,14 @@ class _AdminEmployeesScreenState extends ConsumerState<AdminEmployeesScreen> {
                                         width: 11,
                                         height: 11,
                                         decoration: BoxDecoration(
-                                          color: isOnline ? AppColors.success : Colors.grey.shade400,
+                                          color: isOnline
+                                              ? AppColors.success
+                                              : Theme.of(context).colorScheme.outline,
                                           shape: BoxShape.circle,
-                                          border: Border.all(color: Colors.white, width: 1.5),
+                                          border: Border.all(
+                                            color: Theme.of(context).colorScheme.surface,
+                                            width: 1.5,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -450,7 +470,9 @@ class _AdminEmployeesScreenState extends ConsumerState<AdminEmployeesScreen> {
                                 trailing: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(
-                                    color: isActive ? AppColors.successLight : AppColors.dangerLight,
+                                    color: isActive
+                                        ? AppColors.adaptiveTint(context, AppColors.successLight, AppColors.success)
+                                        : AppColors.adaptiveTint(context, AppColors.dangerLight, AppColors.danger),
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(

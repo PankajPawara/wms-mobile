@@ -114,6 +114,18 @@ class Announcements extends Table {
   BoolColumn get isRead => boolean().withDefault(const Constant(false))();
   TextColumn get publisherName => text().withDefault(const Constant('Admin'))();
   TextColumn get publishedAt => text()();
+  TextColumn get sourceType => text().withDefault(const Constant('communication'))();
+  TextColumn get visibility => text().withDefault(const Constant('public'))();
+  TextColumn get recipientName => text().nullable()();
+  TextColumn get expiresAt => text().nullable()();
+  TextColumn get eventStartAt => text().nullable()();
+  TextColumn get eventEndAt => text().nullable()();
+  TextColumn get requestCode => text().nullable()();
+  TextColumn get requestStatus => text().nullable()();
+  TextColumn get requestType => text().nullable()();
+  TextColumn get attendanceDate => text().nullable()();
+  TextColumn get responsesJson => text().withDefault(const Constant('[]'))();
+  TextColumn get metadataJson => text().withDefault(const Constant('{}'))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -161,7 +173,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -202,6 +214,20 @@ class AppDatabase extends _$AppDatabase {
             await customStatement('CREATE INDEX IF NOT EXISTS idx_inv_part_no ON inventory (part_no)');
             await customStatement('CREATE INDEX IF NOT EXISTS idx_inv_location ON inventory (location)');
             await customStatement('CREATE INDEX IF NOT EXISTS idx_scan_synced ON scan_events (is_synced, scanned_at)');
+          }
+          if (from < 8) {
+            await m.addColumn(announcements, announcements.sourceType);
+            await m.addColumn(announcements, announcements.visibility);
+            await m.addColumn(announcements, announcements.recipientName);
+            await m.addColumn(announcements, announcements.expiresAt);
+            await m.addColumn(announcements, announcements.eventStartAt);
+            await m.addColumn(announcements, announcements.eventEndAt);
+            await m.addColumn(announcements, announcements.requestCode);
+            await m.addColumn(announcements, announcements.requestStatus);
+            await m.addColumn(announcements, announcements.requestType);
+            await m.addColumn(announcements, announcements.attendanceDate);
+            await m.addColumn(announcements, announcements.responsesJson);
+            await m.addColumn(announcements, announcements.metadataJson);
           }
         },
       );

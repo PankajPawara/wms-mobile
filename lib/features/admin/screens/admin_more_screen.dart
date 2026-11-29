@@ -40,8 +40,8 @@ class AdminMoreScreen extends StatelessWidget {
       (
         icon: Icons.campaign_rounded,
         color: AppColors.primaryMid,
-        title: 'Manage Announcements',
-        subtitle: 'Publish, push & archive warehouse notices',
+        title: 'Communication Center & Compose',
+        subtitle: 'Publish, schedule, push & manage staff requests',
         route: '/admin/announcements',
       ),
       (
@@ -60,7 +60,7 @@ class AdminMoreScreen extends StatelessWidget {
       ),
       (
         icon: Icons.settings_rounded,
-        color: Colors.grey.shade700,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
         title: 'App Settings',
         subtitle: 'Appearance, profile & security',
         route: '/settings',

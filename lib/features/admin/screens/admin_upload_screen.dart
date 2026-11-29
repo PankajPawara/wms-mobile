@@ -294,7 +294,7 @@ class _AdminUploadScreenState extends ConsumerState<AdminUploadScreen> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: AppColors.dangerLight,
+              color: AppColors.adaptiveTint(context, AppColors.dangerLight, AppColors.danger),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: AppColors.danger.withValues(alpha: 0.4)),
             ),
@@ -349,16 +349,25 @@ class _ValidationPreviewCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.primaryLight.withValues(alpha: 0.45),
+        color: AppColors.adaptiveTint(
+          context,
+          AppColors.primaryLight.withValues(alpha: 0.45),
+          AppColors.primary,
+          darkAlpha: 0.18,
+        ),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+        border: Border.all(color: AppColors.adaptivePrimary(context).withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             'Validation Preview',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppColors.primaryDark),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+              color: AppColors.adaptivePrimary(context),
+            ),
           ),
           const SizedBox(height: 10),
           Wrap(
@@ -411,7 +420,7 @@ class _UploadResultCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.successLight,
+        color: AppColors.adaptiveTint(context, AppColors.successLight, AppColors.success),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.success.withValues(alpha: 0.4)),
       ),

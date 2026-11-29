@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../../core/providers/page_cache_provider.dart';
 
 class AdminScanActivityScreen extends ConsumerStatefulWidget {
   const AdminScanActivityScreen({super.key});
@@ -21,16 +22,31 @@ class _AdminScanActivityScreenState extends ConsumerState<AdminScanActivityScree
   @override
   void initState() {
     super.initState();
-    _loadData();
+    final period = currentIstPeriod();
+    final cached = ref.read(adminScanActivityCacheProvider);
+    if (cached != null && cached.dayKey == period.dayKey && cached.monthKey == period.monthKey) {
+      _report = cached.report;
+      _onlineUsers = cached.onlineUsers;
+      _infoBanner = cached.infoBanner;
+      _loading = false;
+      if (DateTime.now().difference(cached.syncedAt) >= const Duration(seconds: 60)) {
+        _loadData(silent: true);
+      }
+    } else {
+      _loadData();
+    }
   }
 
-  Future<void> _loadData() async {
-    setState(() {
-      _loading = true;
-      _infoBanner = null;
-    });
+  Future<void> _loadData({bool silent = false}) async {
+    if (!silent || _report.isEmpty) {
+      setState(() {
+        _loading = true;
+        _infoBanner = null;
+      });
+    }
 
     final api = ref.read(apiClientProvider);
+    final period = currentIstPeriod();
     Map<String, dynamic> reportData = {};
     List<Map<String, dynamic>> onlineRaw = [];
     String? banner;
@@ -53,13 +69,22 @@ class _AdminScanActivityScreenState extends ConsumerState<AdminScanActivityScree
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
-    } catch (_) {
-      // Presence route unavailable before V2 backend deploy
+    } catch (_) {}
+
+    if (reportData.isNotEmpty) {
+      ref.read(adminScanActivityCacheProvider.notifier).state = AdminScanActivityCache(
+        report: reportData,
+        onlineUsers: onlineRaw,
+        infoBanner: banner,
+        dayKey: period.dayKey,
+        monthKey: period.monthKey,
+        syncedAt: DateTime.now(),
+      );
     }
 
     if (!mounted) return;
     setState(() {
-      _report = reportData;
+      if (reportData.isNotEmpty) _report = reportData;
       _onlineUsers = onlineRaw;
       _infoBanner = banner;
       _loading = false;
@@ -90,7 +115,7 @@ class _AdminScanActivityScreenState extends ConsumerState<AdminScanActivityScree
               margin: const EdgeInsets.only(bottom: 14),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppColors.warningLight,
+                color: AppColors.adaptiveTint(context, AppColors.warningLight, AppColors.warning),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
               ),
@@ -155,9 +180,9 @@ class _AdminScanActivityScreenState extends ConsumerState<AdminScanActivityScree
               (u) => Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
-                  leading: const CircleAvatar(
-                    backgroundColor: AppColors.successLight,
-                    child: Icon(Icons.person_rounded, color: AppColors.success),
+                  leading: CircleAvatar(
+                    backgroundColor: AppColors.adaptiveTint(context, AppColors.successLight, AppColors.success),
+                    child: const Icon(Icons.person_rounded, color: AppColors.success),
                   ),
                   title: Text('${u['name'] ?? ''} (${u['employee_id'] ?? ''})'),
                   subtitle: Text(

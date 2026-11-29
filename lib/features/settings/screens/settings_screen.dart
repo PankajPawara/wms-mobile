@@ -28,18 +28,12 @@ class SettingsScreen extends ConsumerWidget {
     final isAdminOrDev = user?.isAdminOrAbove ?? false;
     final empId = user?.employeeId ?? 'EMP000';
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
-        context.go('/home');
-      },
-      child: Scaffold(
-        backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-        body: Builder(
-          builder: (context) {
-            final colorScheme = Theme.of(context).colorScheme;
-            return ListView(
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerLowest,
+      child: Builder(
+        builder: (context) {
+          final colorScheme = Theme.of(context).colorScheme;
+          return ListView(
               padding: const EdgeInsets.all(16),
               children: [
                 GestureDetector(
@@ -257,8 +251,7 @@ class SettingsScreen extends ConsumerWidget {
                 const SizedBox(height: 84),
               ],
             );
-          },
-        ),
+        },
       ),
     );
   }
@@ -278,7 +271,7 @@ class SettingsScreen extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => context.pop(),
-            child: const Text('Close', style: TextStyle(color: AppColors.textSecondary)),
+            child: Text('Close', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
           ),
         ],
       ),

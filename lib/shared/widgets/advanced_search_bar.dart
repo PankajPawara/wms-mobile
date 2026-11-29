@@ -45,10 +45,12 @@ class AdvancedSearchBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final primaryAccent = AppColors.adaptivePrimary(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
+        color: colorScheme.surface,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -59,32 +61,32 @@ class AdvancedSearchBar extends StatelessWidget {
                 child: Container(
                   height: 50,
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: colorScheme.surfaceContainerLow,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.grey.shade400),
+                    border: Border.all(color: colorScheme.outlineVariant),
                   ),
                   child: TextField(
                     controller: controller,
                     focusNode: focusNode,
                     onChanged: onChanged,
                     onSubmitted: (_) => onGoPressed(),
-                    style: const TextStyle(color: Colors.black87),
+                    style: TextStyle(color: colorScheme.onSurface),
                     decoration: InputDecoration(
                       hintText: hintText,
-                      hintStyle: TextStyle(color: Colors.grey.shade500),
+                      hintStyle: TextStyle(color: colorScheme.onSurfaceVariant),
                       border: InputBorder.none,
-                      prefixIcon: const Icon(Icons.search_rounded, color: Colors.grey),
+                      prefixIcon: Icon(Icons.search_rounded, color: colorScheme.onSurfaceVariant),
                       suffixIcon: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (controller.text.isNotEmpty)
                             IconButton(
-                              icon: const Icon(Icons.clear_rounded, color: Colors.grey, size: 20),
+                              icon: Icon(Icons.clear_rounded, color: colorScheme.onSurfaceVariant, size: 20),
                               onPressed: onClear,
                             ),
                           if (onScanPressed != null)
                             IconButton(
-                              icon: const Icon(Icons.qr_code_scanner_rounded, color: AppColors.primary, size: 20),
+                              icon: Icon(Icons.qr_code_scanner_rounded, color: primaryAccent, size: 20),
                               onPressed: onScanPressed,
                             ),
                           if (controller.text.isEmpty && onScanPressed == null)
@@ -163,43 +165,49 @@ class AdvancedSearchBar extends StatelessWidget {
     required List<String> options,
     required ValueChanged<String?> onChanged,
   }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-            color: Colors.grey,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Container(
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: Colors.grey.shade300),
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<String>(
-              value: value,
-              isExpanded: true,
-              icon: const Icon(Icons.arrow_drop_down, color: Colors.grey),
-              style: const TextStyle(color: Colors.black87, fontSize: 13, fontWeight: FontWeight.w600),
-              onChanged: onChanged,
-              items: options.map<DropdownMenuItem<String>>((String val) {
-                return DropdownMenuItem<String>(
-                  value: val,
-                  child: Text(val, overflow: TextOverflow.ellipsis),
-                );
-              }).toList(),
+    return Builder(
+      builder: (context) {
+        final colorScheme = Theme.of(context).colorScheme;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
-        ),
-      ],
+            const SizedBox(height: 6),
+            Container(
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                color: colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: colorScheme.outlineVariant),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: value,
+                  isExpanded: true,
+                  dropdownColor: colorScheme.surfaceContainerHigh,
+                  icon: Icon(Icons.arrow_drop_down, color: colorScheme.onSurfaceVariant),
+                  style: TextStyle(color: colorScheme.onSurface, fontSize: 13, fontWeight: FontWeight.w600),
+                  onChanged: onChanged,
+                  items: options.map<DropdownMenuItem<String>>((String val) {
+                    return DropdownMenuItem<String>(
+                      value: val,
+                      child: Text(val, overflow: TextOverflow.ellipsis),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

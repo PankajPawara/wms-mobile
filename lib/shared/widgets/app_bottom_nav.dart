@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_strings.dart';
+import '../../core/providers/page_cache_provider.dart';
 import '../../core/services/keep_alive_service.dart';
 import '../../core/services/scan_analytics_service.dart';
 import '../../features/auth/providers/auth_provider.dart';
@@ -21,7 +23,8 @@ const _pageTitles = {
   '/home': AppStrings.appName,
   '/manual-search': 'Search Part',
   '/scan-to-find': 'Scan to Find',
-  '/notices': 'Notices',
+  '/notices': 'Communication Center',
+  '/requests/new': 'Request to Admin',
   '/settings': 'Settings',
   '/settings/attendance-reminder': 'Attendance Reminder',
   '/attendance': 'My Attendance',
@@ -71,42 +74,26 @@ class _MainLayoutState extends ConsumerState<MainLayout> with WidgetsBindingObse
   StreamSubscription<RemoteMessage>? _fcmSub;
   StreamSubscription<RemoteMessage>? _fcmOpenedSub;
   static bool _isUpdatePromptActive = false;
+  DateTime _lastResumeSyncAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      requestAppPermissions();
-      ref.read(keepAliveServiceProvider).startForegroundLoop();
-      ref.read(keepAliveServiceProvider).preWarm();
-      ref.read(scanAnalyticsServiceProvider).flushPendingBatch();
-      ref.read(notificationNotifierProvider.notifier).refresh();
-      _checkInventoryUpdate();
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initDashboardSession());
 
-    _fcmSub = FirebaseMessaging.onMessage.listen((msg) {
-      if (!mounted) return;
-      ref.read(notificationNotifierProvider.notifier).refresh();
-      final type = msg.data['type']?.toString();
-      if (type == 'INVENTORY_UPDATE') {
-        _checkInventoryUpdate();
-      }
-    });
+    if (Firebase.apps.isNotEmpty) {
+      _fcmSub = FirebaseMessaging.onMessage.listen((msg) {
+        if (!mounted) return;
+        ref.read(notificationNotifierProvider.notifier).refresh();
+        final type = msg.data['type']?.toString();
+        if (type == 'INVENTORY_UPDATE') {
+          _checkInventoryUpdate();
+        }
+      });
 
-    _fcmOpenedSub = FirebaseMessaging.onMessageOpenedApp.listen((msg) {
-      if (!mounted) return;
-      ref.read(notificationNotifierProvider.notifier).refresh();
-      final type = msg.data['type']?.toString();
-      if (type == 'INVENTORY_UPDATE') {
-        _checkInventoryUpdate();
-      } else if (type == 'ANNOUNCEMENT' || type == 'EVENT' || type == 'APP_UPDATE' || type == 'LOCATION_UPDATE') {
-        context.go('/notices');
-      }
-    });
-
-    FirebaseMessaging.instance.getInitialMessage().then((msg) {
-      if (msg != null && mounted) {
+      _fcmOpenedSub = FirebaseMessaging.onMessageOpenedApp.listen((msg) {
+        if (!mounted) return;
         ref.read(notificationNotifierProvider.notifier).refresh();
         final type = msg.data['type']?.toString();
         if (type == 'INVENTORY_UPDATE') {
@@ -114,17 +101,48 @@ class _MainLayoutState extends ConsumerState<MainLayout> with WidgetsBindingObse
         } else if (type == 'ANNOUNCEMENT' || type == 'EVENT' || type == 'APP_UPDATE' || type == 'LOCATION_UPDATE') {
           context.go('/notices');
         }
-      }
-    });
+      });
+
+      FirebaseMessaging.instance.getInitialMessage().then((msg) {
+        if (msg != null && mounted) {
+          ref.read(notificationNotifierProvider.notifier).refresh();
+          final type = msg.data['type']?.toString();
+          if (type == 'INVENTORY_UPDATE') {
+            _checkInventoryUpdate();
+          } else if (type == 'ANNOUNCEMENT' || type == 'EVENT' || type == 'APP_UPDATE' || type == 'LOCATION_UPDATE') {
+            context.go('/notices');
+          }
+        }
+      });
+    }
+  }
+
+  Future<void> _initDashboardSession() async {
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    if (!mounted) return;
+    if (ref.read(authNotifierProvider).status != AuthStatus.authenticated) return;
+
+    await requestAppPermissions();
+    if (!mounted) return;
+
+    ref.read(keepAliveServiceProvider).startForegroundLoop();
+    ref.read(scanAnalyticsServiceProvider).flushPendingBatch();
+    ref.read(notificationNotifierProvider.notifier).refresh();
+    await _checkInventoryUpdate();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      checkAndSyncPeriodRollover(ref);
       ref.read(keepAliveServiceProvider).startForegroundLoop();
-      ref.read(scanAnalyticsServiceProvider).flushPendingBatch();
-      ref.read(notificationNotifierProvider.notifier).refresh();
-      _checkInventoryUpdate();
+      final now = DateTime.now();
+      if (now.difference(_lastResumeSyncAt) >= const Duration(seconds: 45)) {
+        _lastResumeSyncAt = now;
+        ref.read(scanAnalyticsServiceProvider).flushPendingBatch();
+        ref.read(notificationNotifierProvider.notifier).refresh();
+        _checkInventoryUpdate();
+      }
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
       ref.read(keepAliveServiceProvider).pause();
     }
@@ -182,7 +200,11 @@ class _MainLayoutState extends ConsumerState<MainLayout> with WidgetsBindingObse
                 isInitial
                     ? 'The local warehouse catalog file must be downloaded before you can start scanning or searching.'
                     : 'A newer Excel inventory file was uploaded to the server. Download the latest file to get updated part locations.',
-                style: const TextStyle(fontSize: 14, height: 1.5, color: Color(0xFF4B5563)),
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.5,
+                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                ),
               ),
               actions: [
                 FilledButton(
@@ -227,7 +249,7 @@ class _MainLayoutState extends ConsumerState<MainLayout> with WidgetsBindingObse
     final isAdmin = user?.isAdminOrAbove ?? false;
     final tabs = _shellTabsForRole(isAdmin);
 
-    final actualPath = GoRouterState.of(context).uri.path;
+    final actualPath = widget.currentPath;
     final tabIndex = _tabIndexFor(actualPath, tabs);
     final isShellTabRoot = tabs.contains(actualPath);
     final title = _titleFor(actualPath);

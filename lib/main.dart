@@ -10,9 +10,7 @@ import 'core/providers/theme_provider.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-
-final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
-    FlutterLocalNotificationsPlugin();
+import 'shared/utils/local_notification_helper.dart';
 
 void Function(String payload)? _onLocalNotificationTap;
 String? _pendingLaunchPayload;
@@ -121,6 +119,7 @@ Future<void> _setupFirebase() async {
     final body = notification?.body ?? message.data['body'] ?? message.data['message'];
 
     if (body != null && body.isNotEmpty) {
+      final routePayload = message.data['route']?.toString();
       flutterLocalNotificationsPlugin.show(
         message.hashCode,
         title,
@@ -137,9 +136,27 @@ Future<void> _setupFirebase() async {
             importance: Importance.max,
           ),
         ),
+        payload: (routePayload != null && routePayload.startsWith('/')) ? routePayload : null,
       );
     }
   });
+
+  FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+    final routePayload = message.data['route']?.toString();
+    if (routePayload != null && routePayload.startsWith('/')) {
+      if (_onLocalNotificationTap != null) {
+        _onLocalNotificationTap!(routePayload);
+      } else {
+        _pendingLaunchPayload = routePayload;
+      }
+    }
+  });
+
+  final initialRemote = await FirebaseMessaging.instance.getInitialMessage();
+  final initialRoute = initialRemote?.data['route']?.toString();
+  if (initialRoute != null && initialRoute.startsWith('/')) {
+    _pendingLaunchPayload = initialRoute;
+  }
 
   // Subscribe to the global topic for inventory updates
   await FirebaseMessaging.instance.subscribeToTopic('inventory_updates');
@@ -226,7 +243,6 @@ class WmsApp extends ConsumerWidget {
         colorScheme: ColorScheme.fromSeed(
           seedColor: AppColors.primary,
           brightness: Brightness.dark,
-          primary: AppColors.primary,
         ),
         scaffoldBackgroundColor: const Color(0xFF0F172A),
         appBarTheme: const AppBarTheme(
@@ -249,6 +265,13 @@ class WmsApp extends ConsumerWidget {
             borderRadius: BorderRadius.circular(12),
             side: const BorderSide(color: Color(0xFF334155)),
           ),
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: const Color(0xFF1E293B),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        ),
+        bottomSheetTheme: const BottomSheetThemeData(
+          backgroundColor: Color(0xFF1E293B),
         ),
       ),
       routerConfig: router,

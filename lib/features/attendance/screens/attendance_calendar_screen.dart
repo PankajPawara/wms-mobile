@@ -1,12 +1,14 @@
 import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../../core/providers/page_cache_provider.dart';
 
 class AttendanceCalendarScreen extends ConsumerStatefulWidget {
   const AttendanceCalendarScreen({super.key});
@@ -20,11 +22,21 @@ class AttendanceCalendarScreen extends ConsumerStatefulWidget {
     return diffDays >= 0 && diffDays <= 7;
   }
 
+  /// Helper used both by UI and tests to resolve effective status for a calendar day:
+  /// Sunday defaults to `weekly_off` unless explicitly recorded otherwise.
+  static String? effectiveStatusForDate(DateTime date, String? recordedStatus) {
+    if (recordedStatus != null && recordedStatus.isNotEmpty) return recordedStatus;
+    if (date.weekday == DateTime.sunday) return 'weekly_off';
+    return null;
+  }
+
   @override
   ConsumerState<AttendanceCalendarScreen> createState() => _AttendanceCalendarScreenState();
 }
 
 class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScreen> {
+  static const Color _weeklyOffColor = Color(0xFF0D9488);
+
   DateTime _visibleMonth = DateTime(DateTime.now().year, DateTime.now().month);
   Map<String, AttendanceSelfRecord> _recordsByDate = {};
   bool _isLoading = true;
@@ -40,12 +52,26 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
 
   bool _isEditable(DateTime date) => AttendanceCalendarScreen.isDateEditable(date);
 
-  Future<void> _loadMonth() async {
-    setState(() => _isLoading = true);
-    final db = ref.read(appDatabaseProvider);
+  Future<void> _loadMonth({bool forceSync = false}) async {
+    final monthKey = _monthParam;
+    final cachedMap = ref.read(attendanceMonthCacheProvider);
+    final cachedMonth = cachedMap[monthKey];
 
+    if (cachedMonth != null && !forceSync) {
+      setState(() {
+        _recordsByDate = cachedMonth.records;
+        _isLoading = false;
+      });
+      if (DateTime.now().difference(cachedMonth.syncedAt) < const Duration(minutes: 2)) {
+        return;
+      }
+    } else if (_recordsByDate.isEmpty) {
+      setState(() => _isLoading = true);
+    }
+
+    final db = ref.read(appDatabaseProvider);
     final localRows = await (db.select(db.attendanceSelfRecords)
-          ..where((t) => t.attendanceDate.like('$_monthParam-%')))
+          ..where((t) => t.attendanceDate.like('$monthKey-%')))
         .get();
     final map = <String, AttendanceSelfRecord>{for (final r in localRows) r.attendanceDate: r};
     if (mounted) {
@@ -58,7 +84,7 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
     try {
       final res = await ref.read(apiClientProvider).get(
             ApiEndpoints.attendanceMy,
-            queryParams: {'month': _monthParam},
+            queryParams: {'month': monthKey},
           );
       final rawList = (res['data']?['records'] as List<dynamic>?) ?? [];
       for (final raw in rawList) {
@@ -74,11 +100,16 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
       }
 
       final refreshed = await (db.select(db.attendanceSelfRecords)
-            ..where((t) => t.attendanceDate.like('$_monthParam-%')))
+            ..where((t) => t.attendanceDate.like('$monthKey-%')))
           .get();
+      final nextRecords = {for (final r in refreshed) r.attendanceDate: r};
+      ref.read(attendanceMonthCacheProvider.notifier).state = {
+        ...ref.read(attendanceMonthCacheProvider),
+        monthKey: AttendanceMonthCache(records: nextRecords, syncedAt: DateTime.now()),
+      };
       if (mounted) {
         setState(() {
-          _recordsByDate = {for (final r in refreshed) r.attendanceDate: r};
+          _recordsByDate = nextRecords;
         });
       }
     } catch (_) {
@@ -90,7 +121,8 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
     final key = _dateKey(date);
     final existing = _recordsByDate[key];
     final canEdit = _isEditable(date);
-    String selectedStatus = existing?.selfStatus ?? 'present';
+    final isSunday = date.weekday == DateTime.sunday;
+    String selectedStatus = existing?.selfStatus ?? (isSunday ? 'weekly_off' : 'present');
     final noteController = TextEditingController(text: existing?.note ?? '');
     bool isSaving = false;
 
@@ -112,6 +144,14 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                     style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
                     textAlign: TextAlign.center,
                   ),
+                  if (isSunday && existing == null) ...[
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Default Weekly Off (Sunday) — tap Save to confirm or choose another status',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: _weeklyOffColor, fontWeight: FontWeight.w600),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   for (final opt in [
                     ('present', 'Present', 'Full working day', Icons.check_circle_rounded, AppColors.success),
@@ -119,6 +159,13 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                     ('absent', 'Absent', 'Not working', Icons.cancel_rounded, AppColors.danger),
                     ('leave', 'Leave', 'Approved / planned leave', Icons.event_busy_rounded, AppColors.primary),
                     ('late', 'Late', 'Arrived late', Icons.schedule_rounded, Colors.deepOrange),
+                    (
+                      'weekly_off',
+                      'Weekly Off',
+                      isSunday ? 'Default Sunday weekly rest day' : 'Scheduled rest / alternate weekly off',
+                      Icons.weekend_rounded,
+                      _weeklyOffColor,
+                    ),
                   ])
                     Card(
                       margin: const EdgeInsets.only(bottom: 8),
@@ -127,9 +174,7 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                         title: Text(opt.$2, style: const TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(opt.$3, style: const TextStyle(fontSize: 12)),
                         trailing: Icon(
-                          selectedStatus == opt.$1
-                              ? Icons.radio_button_checked
-                              : Icons.radio_button_off,
+                          selectedStatus == opt.$1 ? Icons.radio_button_checked : Icons.radio_button_off,
                           color: selectedStatus == opt.$1 ? AppColors.primary : Colors.grey,
                         ),
                         onTap: canEdit ? () => setModalState(() => selectedStatus = opt.$1) : null,
@@ -175,7 +220,16 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                         style: TextStyle(fontSize: 12.5),
                       ),
                     ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      context.push('/requests/new?type=attendance_query&date=${Uri.encodeComponent(key)}');
+                    },
+                    icon: const Icon(Icons.support_agent_rounded, size: 18),
+                    label: const Text('Report Attendance / Payout Discrepancy to Admin'),
+                  ),
+                  const SizedBox(height: 6),
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -230,7 +284,7 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
       // Saved locally offline cleanly
     }
 
-    await _loadMonth();
+    await _loadMonth(forceSync: true);
   }
 
   Color _statusColor(String? status) {
@@ -240,6 +294,7 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
       'absent' => AppColors.danger,
       'leave' => AppColors.primary,
       'late' => Colors.deepOrange,
+      'weekly_off' => _weeklyOffColor,
       _ => Colors.transparent,
     };
   }
@@ -250,18 +305,23 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
     final daysInMonth = DateTime(_visibleMonth.year, _visibleMonth.month + 1, 0).day;
     final leadingBlanks = firstDay.weekday % 7; // Sunday = 0 column
 
-    int present = 0, halfDay = 0, absent = 0, leave = 0;
-    for (final rec in _recordsByDate.values) {
-      if (rec.selfStatus == 'present') present++;
-      if (rec.selfStatus == 'half_day') halfDay++;
-      if (rec.selfStatus == 'absent') absent++;
-      if (rec.selfStatus == 'leave') leave++;
+    int present = 0, halfDay = 0, absent = 0, leave = 0, weeklyOff = 0;
+    for (int dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+      final cellDate = DateTime(_visibleMonth.year, _visibleMonth.month, dayNum);
+      final rec = _recordsByDate[_dateKey(cellDate)];
+      final effective = AttendanceCalendarScreen.effectiveStatusForDate(cellDate, rec?.selfStatus);
+      if (effective == 'present') present++;
+      if (effective == 'half_day') halfDay++;
+      if (effective == 'absent') absent++;
+      if (effective == 'leave') leave++;
+      if (effective == 'weekly_off') weeklyOff++;
     }
 
     final today = DateTime.now();
 
-    return Scaffold(
-      body: SingleChildScrollView(
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -303,7 +363,13 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                             child: Text(
                               d,
                               textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: d == 'Sun' ? FontWeight.bold : FontWeight.w600,
+                                color: d == 'Sun'
+                                    ? _weeklyOffColor
+                                    : Theme.of(context).colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
                       ],
@@ -315,15 +381,23 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                       GridView.builder(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 7, mainAxisSpacing: 6, crossAxisSpacing: 6),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 7,
+                          mainAxisSpacing: 6,
+                          crossAxisSpacing: 6,
+                        ),
                         itemCount: leadingBlanks + daysInMonth,
                         itemBuilder: (context, idx) {
                           if (idx < leadingBlanks) return const SizedBox.shrink();
                           final dayNum = idx - leadingBlanks + 1;
                           final cellDate = DateTime(_visibleMonth.year, _visibleMonth.month, dayNum);
                           final rec = _recordsByDate[_dateKey(cellDate)];
-                          final isToday = cellDate.year == today.year && cellDate.month == today.month && cellDate.day == today.day;
-                          final statusColor = _statusColor(rec?.selfStatus);
+                          final effective =
+                              AttendanceCalendarScreen.effectiveStatusForDate(cellDate, rec?.selfStatus);
+                          final isToday = cellDate.year == today.year &&
+                              cellDate.month == today.month &&
+                              cellDate.day == today.day;
+                          final statusColor = _statusColor(effective);
 
                           return InkWell(
                             borderRadius: BorderRadius.circular(10),
@@ -332,11 +406,17 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                               decoration: BoxDecoration(
                                 color: isToday
                                     ? AppColors.primary
-                                    : rec != null
+                                    : effective != null
                                         ? statusColor.withValues(alpha: 0.16)
                                         : Colors.transparent,
                                 borderRadius: BorderRadius.circular(10),
-                                border: isToday ? null : Border.all(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.4)),
+                                border: isToday
+                                    ? null
+                                    : Border.all(
+                                        color: effective != null
+                                            ? statusColor.withValues(alpha: 0.45)
+                                            : Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.4),
+                                      ),
                               ),
                               alignment: Alignment.center,
                               child: Column(
@@ -345,16 +425,30 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                                   Text(
                                     '$dayNum',
                                     style: TextStyle(
-                                      fontWeight: isToday || rec != null ? FontWeight.bold : FontWeight.normal,
-                                      color: isToday ? Colors.white : null,
+                                      fontWeight: isToday || effective != null ? FontWeight.bold : FontWeight.normal,
+                                      color: isToday
+                                          ? Colors.white
+                                          : (effective == 'weekly_off' ? _weeklyOffColor : null),
                                     ),
                                   ),
-                                  if (rec != null && !isToday)
-                                    Container(
-                                      margin: const EdgeInsets.only(top: 2),
-                                      width: 5,
-                                      height: 5,
-                                      decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
+                                  if (effective != null && !isToday)
+                                    Text(
+                                      effective == 'weekly_off'
+                                          ? 'OFF'
+                                          : effective == 'present'
+                                              ? 'P'
+                                              : effective == 'half_day'
+                                                  ? 'HD'
+                                                  : effective == 'absent'
+                                                      ? 'A'
+                                                      : effective == 'leave'
+                                                          ? 'L'
+                                                          : 'LT',
+                                      style: TextStyle(
+                                        fontSize: 8.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: statusColor,
+                                      ),
                                     ),
                                 ],
                               ),
@@ -372,6 +466,7 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                         _LegendDot(color: AppColors.warning, label: 'Half Day'),
                         _LegendDot(color: AppColors.danger, label: 'Absent'),
                         _LegendDot(color: AppColors.primary, label: 'Leave'),
+                        _LegendDot(color: _weeklyOffColor, label: 'Weekly Off (Sun default)'),
                       ],
                     ),
                   ],
@@ -396,6 +491,7 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                         _SummaryTile(count: halfDay, label: 'Half Day', color: AppColors.warning),
                         _SummaryTile(count: absent, label: 'Absent', color: AppColors.danger),
                         _SummaryTile(count: leave, label: 'Leave', color: AppColors.primary),
+                        _SummaryTile(count: weeklyOff, label: 'Weekly Off', color: _weeklyOffColor),
                       ],
                     ),
                   ],
@@ -412,9 +508,15 @@ class _AttendanceCalendarScreenState extends ConsumerState<AttendanceCalendarScr
                 label: const Text("Mark Today's Status", style: TextStyle(fontWeight: FontWeight.bold)),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () => context.push('/requests/new?type=payout_query'),
+              icon: const Icon(Icons.support_agent_rounded, size: 18),
+              label: const Text('Report Attendance / Payout Discrepancy'),
+            ),
+            const SizedBox(height: 10),
             Text(
-              'Personal log only (not official biometric attendance). Contact admin if payout counts differ.',
+              'Personal consistency log only (not linked to official biometric attendance). Sunday defaults to Weekly Off.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
@@ -453,17 +555,23 @@ class _SummaryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Expanded(
       child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 4),
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        margin: const EdgeInsets.symmetric(horizontal: 2.5),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.1),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Column(
           children: [
-            Text('$count', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: color)),
+            Text('$count', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: color)),
             const SizedBox(height: 2),
-            Text(label, style: const TextStyle(fontSize: 11)),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 10),
+            ),
           ],
         ),
       ),

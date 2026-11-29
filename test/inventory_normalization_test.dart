@@ -90,5 +90,60 @@ void main() {
       expect(meta.originalFilename, 'TulsiSpare_v45.xlsx');
       expect(meta.importId, 'imp-45');
     });
+
+    test('migrates V7 SQLite database with announcements and attendance_self_records cleanly to V8', () async {
+      final migratedDb = AppDatabase.forTesting(
+        NativeDatabase.memory(
+          setup: (rawDb) {
+            rawDb.execute('''
+              CREATE TABLE announcements (
+                id TEXT NOT NULL PRIMARY KEY,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'announcement',
+                priority TEXT NOT NULL DEFAULT 'normal',
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                publisher_name TEXT NOT NULL DEFAULT 'Admin',
+                published_at TEXT NOT NULL
+              );
+            ''');
+            rawDb.execute('''
+              CREATE TABLE attendance_self_records (
+                attendance_date TEXT NOT NULL PRIMARY KEY,
+                self_status TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                recorded_at TEXT NOT NULL,
+                is_synced INTEGER NOT NULL DEFAULT 0
+              );
+            ''');
+            rawDb.execute('''
+              INSERT INTO announcements (id, title, body, category, priority, is_pinned, is_read, publisher_name, published_at)
+              VALUES ('legacy-1', 'Old Notice', 'Keep me intact', 'notice', 'important', 1, 0, 'Admin', '2026-11-01T10:00:00Z');
+            ''');
+            rawDb.execute('''
+              INSERT INTO attendance_self_records (attendance_date, self_status, note, recorded_at, is_synced)
+              VALUES ('2026-11-22', 'weekly_off', 'Sunday off', '2026-11-22T09:00:00Z', 1);
+            ''');
+            rawDb.execute('PRAGMA user_version = 7;');
+          },
+        ),
+      );
+      addTearDown(migratedDb.close);
+
+      final rows = await migratedDb.select(migratedDb.announcements).get();
+      expect(rows.length, 1);
+      expect(rows.first.id, 'legacy-1');
+      expect(rows.first.title, 'Old Notice');
+      expect(rows.first.category, 'notice');
+      expect(rows.first.sourceType, 'communication');
+      expect(rows.first.visibility, 'public');
+      expect(rows.first.isRead, isFalse);
+
+      final attRows = await migratedDb.select(migratedDb.attendanceSelfRecords).get();
+      expect(attRows.length, 1);
+      expect(attRows.first.selfStatus, 'weekly_off');
+      expect(attRows.first.note, 'Sunday off');
+    });
   });
 }

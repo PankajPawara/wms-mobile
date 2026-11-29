@@ -151,6 +151,8 @@ class _SyncProgressDialogState extends State<SyncProgressDialog> with SingleTick
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final primaryAccent = AppColors.adaptivePrimary(context);
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       elevation: 0,
@@ -158,7 +160,7 @@ class _SyncProgressDialogState extends State<SyncProgressDialog> with SingleTick
       child: Container(
         padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: colorScheme.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(20),
         ),
         child: Column(
@@ -169,7 +171,7 @@ class _SyncProgressDialogState extends State<SyncProgressDialog> with SingleTick
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.bold,
-                color: _isError ? AppColors.danger : const Color(0xFF111827),
+                color: _isError ? AppColors.danger : colorScheme.onSurface,
               ),
               textAlign: TextAlign.center,
             ),
@@ -180,7 +182,7 @@ class _SyncProgressDialogState extends State<SyncProgressDialog> with SingleTick
               Text(
                 _errorDescriptionText.isNotEmpty ? _errorDescriptionText : widget.errorDescription,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 14, color: Color(0xFF4B5563), height: 1.5),
+                style: TextStyle(fontSize: 14, color: colorScheme.onSurfaceVariant, height: 1.5),
               ),
               const SizedBox(height: 24),
               SizedBox(
@@ -188,8 +190,8 @@ class _SyncProgressDialogState extends State<SyncProgressDialog> with SingleTick
                 child: ElevatedButton(
                   onPressed: () => Navigator.of(context, rootNavigator: true).pop(false),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFF3F4F6),
-                    foregroundColor: const Color(0xFF374151),
+                    backgroundColor: colorScheme.surfaceContainerHighest,
+                    foregroundColor: colorScheme.onSurface,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -206,13 +208,13 @@ class _SyncProgressDialogState extends State<SyncProgressDialog> with SingleTick
               Text(
                 widget.successMessage,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF111827)),
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: colorScheme.onSurface),
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 'Auto closing in 3 seconds...',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
+                style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 20),
               SizedBox(
@@ -242,16 +244,16 @@ class _SyncProgressDialogState extends State<SyncProgressDialog> with SingleTick
                     child: CircularProgressIndicator(
                       value: _progress,
                       strokeWidth: 6,
-                      backgroundColor: const Color(0xFFF3F4F6),
-                      valueColor: const AlwaysStoppedAnimation<Color>(AppColors.primary),
+                      backgroundColor: colorScheme.surfaceContainerHighest,
+                      valueColor: AlwaysStoppedAnimation<Color>(primaryAccent),
                     ),
                   ),
                   Text(
                     '${(_progress * 100).toInt()}%',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
-                      color: AppColors.primary,
+                      color: primaryAccent,
                     ),
                   ),
                 ],
@@ -260,7 +262,7 @@ class _SyncProgressDialogState extends State<SyncProgressDialog> with SingleTick
               Text(
                 _messages[_messageIndex],
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 14, color: Color(0xFF6B7280)),
+                style: TextStyle(fontSize: 14, color: colorScheme.onSurfaceVariant),
               ),
             ],
           ],

@@ -1,4 +1,3 @@
-import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,76 +5,18 @@ import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/database/app_database.dart';
-import '../../../core/network/api_client.dart';
-import '../../../core/network/api_endpoints.dart';
+import '../../../core/providers/page_cache_provider.dart';
 import '../../../core/services/scan_analytics_service.dart';
+import '../../../shared/utils/communication_styles.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../settings/repositories/inventory_repository.dart';
-
-final _homeStatsProvider = FutureProvider.autoDispose<ScanStatsSnapshot>((ref) async {
-  final user = ref.watch(authNotifierProvider).user;
-  final service = ref.watch(scanAnalyticsServiceProvider);
-  return service.getLocalStatsSnapshot(employeeId: user?.employeeId);
-});
-
-final _adminOverviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
-  final api = ref.watch(apiClientProvider);
-
-  Future<Map<String, dynamic>> safeGet(String path, [Map<String, dynamic>? query]) async {
-    try {
-      final res = await api.get(path, queryParams: query);
-      return res;
-    } catch (_) {
-      return <String, dynamic>{};
-    }
-  }
-
-  final results = await Future.wait([
-    safeGet(ApiEndpoints.scanReport),
-    safeGet(ApiEndpoints.usersPresence),
-    safeGet(ApiEndpoints.users, {'limit': 1}),
-  ]);
-
-  final scanRaw = results[0]['data'] as Map<String, dynamic>? ?? results[0];
-  final presenceRaw = results[1]['data'] as Map<String, dynamic>? ?? results[1];
-  final usersRes = results[2];
-
-  final usersData = usersRes['data'];
-  final usersTotalFromData = usersData is Map ? (usersData['total'] as num?)?.toInt() : null;
-  final usersItemsLen = usersData is Map
-      ? ((usersData['items'] as List?)?.length ?? 0)
-      : (usersData is List ? usersData.length : 0);
-  final pagination = usersRes['pagination'] as Map<String, dynamic>? ?? const {};
-  final totalUsers = (presenceRaw['total'] as num?)?.toInt() ??
-      usersTotalFromData ??
-      (pagination['total'] as num?)?.toInt() ??
-      usersItemsLen;
-  final onlineNow = (presenceRaw['onlineNow'] as num?)?.toInt() ??
-      ((presenceRaw['online_users'] as List?)?.length ?? 0);
-
-  return {
-    'scan': scanRaw,
-    'totalUsers': totalUsers,
-    'onlineNow': onlineNow,
-  };
-});
-
-final _latestNoticeProvider = StreamProvider.autoDispose<Announcement?>((ref) {
-  final db = ref.watch(appDatabaseProvider);
-  return (db.select(db.announcements)
-        ..orderBy([
-          (t) => OrderingTerm(expression: t.isPinned, mode: OrderingMode.desc),
-          (t) => OrderingTerm(expression: t.publishedAt, mode: OrderingMode.desc),
-        ])
-        ..limit(1))
-      .watchSingleOrNull();
-});
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => checkAndSyncPeriodRollover(ref));
     final auth = ref.watch(authNotifierProvider);
     final user = auth.user;
     final isAdmin = user?.isAdminOrAbove ?? false;
@@ -83,8 +24,9 @@ class HomeScreen extends ConsumerWidget {
 
     return RefreshIndicator(
       onRefresh: () async {
-        ref.invalidate(_homeStatsProvider);
-        ref.invalidate(_adminOverviewProvider);
+        checkAndSyncPeriodRollover(ref);
+        ref.invalidate(homeStatsProvider);
+        ref.invalidate(adminOverviewProvider);
         try {
           await ref.read(scanAnalyticsServiceProvider).flushPendingBatch();
         } catch (_) {}
@@ -126,14 +68,14 @@ class _WelcomeHeaderCard extends StatelessWidget {
         return 'Administrator';
       case 'acting_admin':
         return 'Acting Admin';
-      case 'stock_manager':
-        return 'Stock Manager';
+      case 'picker':
+        return 'Picker';
       case 'checker':
         return 'Checker';
       case 'developer':
         return 'Developer';
       default:
-        return 'Warehouse Assistant';
+        return 'Picker';
     }
   }
 
@@ -207,8 +149,8 @@ class _EmployeeDashboardSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final statsAsync = ref.watch(_homeStatsProvider);
-    final noticeAsync = ref.watch(_latestNoticeProvider);
+    final statsAsync = ref.watch(homeStatsProvider);
+    final noticeAsync = ref.watch(latestNoticeProvider);
     final monthLabel = DateFormat('MMM').format(DateTime.now());
 
     return Column(
@@ -315,26 +257,44 @@ class _EmployeeDashboardSection extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 10),
-        _QuickActionCard(
-          icon: Icons.event_available_rounded,
-          title: 'My Attendance (Personal Tracker)',
-          subtitle: 'Log Present, Half Day, Absent or Leave for your own record',
-          bg: const Color(0xFFE0F2FE),
-          fg: const Color(0xFF0369A1),
-          onTap: () => context.push('/attendance'),
+        Row(
+          children: [
+            Expanded(
+              child: _QuickActionCard(
+                icon: Icons.event_available_rounded,
+                title: 'My Attendance',
+                subtitle: 'Track workdays & Weekly Off',
+                bg: const Color(0xFFE0F2FE),
+                fg: const Color(0xFF0369A1),
+                onTap: () => context.push('/attendance'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _QuickActionCard(
+                icon: Icons.support_agent_rounded,
+                title: 'Request Admin',
+                subtitle: 'Leave, payout or query',
+                bg: const Color(0xFFFFE4E6),
+                fg: const Color(0xFFE11D48),
+                onTap: () => context.push('/requests/new'),
+              ),
+            ),
+          ],
         ),
 
         const SizedBox(height: 18),
         noticeAsync.when(
           data: (notice) {
             if (notice == null) return const SizedBox.shrink();
+            final catStyle = CommunicationStyles.category(notice.category);
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Latest Notice', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                    const Text('Latest Communication', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
                     TextButton(
                       onPressed: () => context.go('/notices'),
                       child: const Text('View All'),
@@ -353,7 +313,7 @@ class _EmployeeDashboardSection extends ConsumerWidget {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.campaign_rounded, color: AppColors.primary),
+                        Icon(catStyle.icon, color: catStyle.color),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(
@@ -423,7 +383,9 @@ class _EmployeeDashboardSection extends ConsumerWidget {
                     trailing: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
-                        color: found ? AppColors.successLight : AppColors.warningLight,
+                        color: found
+                            ? AppColors.adaptiveTint(context, AppColors.successLight, AppColors.success)
+                            : AppColors.adaptiveTint(context, AppColors.warningLight, AppColors.warning),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
@@ -455,22 +417,19 @@ class _AdminDashboardSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final overviewAsync = ref.watch(_adminOverviewProvider);
+    final overviewAsync = ref.watch(adminOverviewProvider);
+    final metaAsync = ref.watch(inventoryMetaStreamProvider);
+    final meta = metaAsync.valueOrNull;
+    final overview = overviewAsync.valueOrNull;
+    final scanReport = overview?['scan'] as Map<String, dynamic>?;
+    final kpis = (scanReport?['kpis'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final totalUsers = (overview?['totalUsers'] as int?) ?? 0;
+    final onlineNow = (overview?['onlineNow'] as int?) ?? 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        StreamBuilder<InventoryMeta?>(
-          stream: db.select(db.inventoryMetas).watchSingleOrNull(),
-          builder: (context, snapshot) {
-            final meta = snapshot.data;
-            final overview = overviewAsync.valueOrNull;
-            final scanReport = overview?['scan'] as Map<String, dynamic>?;
-            final kpis = (scanReport?['kpis'] as Map?)?.cast<String, dynamic>() ?? const {};
-            final totalUsers = (overview?['totalUsers'] as int?) ?? 0;
-            final onlineNow = (overview?['onlineNow'] as int?) ?? 0;
-
-            return Column(
+        Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
@@ -568,9 +527,7 @@ class _AdminDashboardSection extends ConsumerWidget {
                   ),
                 ),
               ],
-            );
-          },
-        ),
+            ),
         const SizedBox(height: 16),
         const Text('Admin Actions', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
         const SizedBox(height: 10),
@@ -647,20 +604,31 @@ class _StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = (isDark && fg == AppColors.primary) ? AppColors.darkPrimaryAccent : fg;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: bg,
+        color: AppColors.adaptiveTint(context, bg, fg, darkAlpha: 0.16),
         borderRadius: BorderRadius.circular(14),
+        border: isDark ? Border.all(color: fg.withValues(alpha: 0.35)) : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: fg, size: 22),
+          Icon(icon, color: accent, size: 22),
           const SizedBox(height: 8),
-          Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: fg)),
+          Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: accent)),
           const SizedBox(height: 2),
-          Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF1F2937))),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: isDark ? colorScheme.onSurfaceVariant : const Color(0xFF1F2937),
+            ),
+          ),
         ],
       ),
     );
@@ -686,24 +654,28 @@ class _QuickActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = (isDark && fg == AppColors.primary) ? AppColors.darkPrimaryAccent : fg;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
         decoration: BoxDecoration(
-          color: bg,
+          color: AppColors.adaptiveTint(context, bg, fg, darkAlpha: 0.16),
           borderRadius: BorderRadius.circular(14),
+          border: isDark ? Border.all(color: fg.withValues(alpha: 0.35)) : null,
         ),
         child: Row(
           children: [
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.8),
+                color: isDark ? fg.withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.8),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(icon, color: fg, size: 20),
+              child: Icon(icon, color: accent, size: 20),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -716,12 +688,15 @@ class _QuickActionCard extends StatelessWidget {
                     child: Text(
                       title,
                       maxLines: 1,
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: fg),
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: accent),
                     ),
                   ),
                   Text(
                     subtitle,
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF374151)),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? colorScheme.onSurfaceVariant : const Color(0xFF374151),
+                    ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),

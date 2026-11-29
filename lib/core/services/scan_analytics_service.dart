@@ -18,6 +18,8 @@ class ScanStatsSnapshot {
   final int uniquePartsMonth;
   final int pendingUploadCount;
   final List<ScanEvent> recentScans;
+  final String dayKey;
+  final String monthKey;
 
   const ScanStatsSnapshot({
     this.totalScans = 0,
@@ -26,6 +28,8 @@ class ScanStatsSnapshot {
     this.uniquePartsMonth = 0,
     this.pendingUploadCount = 0,
     this.recentScans = const [],
+    this.dayKey = '',
+    this.monthKey = '',
   });
 }
 
@@ -35,13 +39,30 @@ class ScanStatsSnapshot {
 class ScanAnalyticsService {
   final AppDatabase _db;
   final ApiClient _api;
+  final VoidCallback? onStatsChanged;
   final _uuid = const Uuid();
 
   bool _syncing = false;
   int _consecutiveFailures = 0;
   DateTime? _nextAllowedSyncAt;
 
-  ScanAnalyticsService(this._db, this._api);
+  ScanAnalyticsService(this._db, this._api, {this.onStatsChanged});
+
+  /// Converts [dt] into IST (+05:30) wall-clock components.
+  static DateTime toIst(DateTime dt) =>
+      dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+
+  /// Formats [dt] as its IST calendar day key (`YYYY-MM-DD`).
+  static String istDayKey(DateTime dt) {
+    final ist = toIst(dt);
+    return '${ist.year}-${ist.month.toString().padLeft(2, '0')}-${ist.day.toString().padLeft(2, '0')}';
+  }
+
+  /// Formats [dt] as its IST calendar month key (`YYYY-MM`).
+  static String istMonthKey(DateTime dt) {
+    final ist = toIst(dt);
+    return '${ist.year}-${ist.month.toString().padLeft(2, '0')}';
+  }
 
   /// Records one deliberate scan event locally and updates local aggregates.
   Future<void> recordScanEvent({
@@ -51,8 +72,10 @@ class ScanAnalyticsService {
     String lookupSource = 'local',
     String resultStatus = 'found',
     String inventoryVersion = 'v0',
+    DateTime? scannedAt,
   }) async {
-    final now = DateTime.now();
+    final now = scannedAt ?? DateTime.now();
+    final utcIso = now.toUtc().toIso8601String();
     final key = _uuid.v4();
     final normalizedPart = partNo?.trim().toUpperCase();
 
@@ -63,7 +86,7 @@ class ScanAnalyticsService {
               employeeId: employeeId,
               partNo: Value(normalizedPart),
               barcodeValue: barcodeValue.trim(),
-              scannedAt: now.toIso8601String(),
+              scannedAt: utcIso,
               lookupSource: Value(lookupSource),
               resultStatus: Value(resultStatus),
               inventoryVersion: Value(inventoryVersion),
@@ -73,9 +96,8 @@ class ScanAnalyticsService {
 
       // Increment accepted counters immediately only for found / offline_match
       if (resultStatus == 'found' || resultStatus == 'offline_match') {
-        final ist = now.toUtc().add(const Duration(hours: 5, minutes: 30));
-        final dayKey = 'day:${ist.year}-${ist.month.toString().padLeft(2, '0')}-${ist.day.toString().padLeft(2, '0')}';
-        final monthKey = 'month:${ist.year}-${ist.month.toString().padLeft(2, '0')}';
+        final dayKey = 'day:${istDayKey(now)}';
+        final monthKey = 'month:${istMonthKey(now)}';
 
         for (final pk in ['all', monthKey, dayKey]) {
           final existing = await (_db.select(_db.scanAggregates)..where((t) => t.periodKey.equals(pk))).getSingleOrNull();
@@ -83,24 +105,31 @@ class ScanAnalyticsService {
                 ScanAggregatesCompanion(
                   periodKey: Value(pk),
                   acceptedCount: Value((existing?.acceptedCount ?? 0) + 1),
-                  updatedAt: Value(now.toIso8601String()),
+                  updatedAt: Value(utcIso),
                 ),
               );
         }
       }
     });
 
+    onStatsChanged?.call();
+
     // Trigger non-blocking background batch flush
     unawaited(flushPendingBatch());
   }
 
-  /// Computes personal scan metrics directly from local SQLite (works offline)
-  /// and reconciles with server summary when online.
-  Future<ScanStatsSnapshot> getLocalStatsSnapshot({String? employeeId}) async {
-    final now = DateTime.now();
-    final ist = now.toUtc().add(const Duration(hours: 5, minutes: 30));
-    final dayPrefix = '${ist.year}-${ist.month.toString().padLeft(2, '0')}-${ist.day.toString().padLeft(2, '0')}';
-    final monthPrefix = '${ist.year}-${ist.month.toString().padLeft(2, '0')}';
+  /// Computes personal scan metrics directly from local SQLite (works offline).
+  /// - [todayScans] counts only scans within the current IST day (`YYYY-MM-DD`),
+  ///   naturally resetting to 0 on a new day.
+  /// - [monthlyScans] and [uniquePartsMonth] count only scans within the current
+  ///   IST month (`YYYY-MM`), naturally resetting to 0 at month end.
+  Future<ScanStatsSnapshot> getLocalStatsSnapshot({
+    String? employeeId,
+    DateTime? now,
+  }) async {
+    final effectiveNow = now ?? DateTime.now();
+    final dayPrefix = istDayKey(effectiveNow);
+    final monthPrefix = istMonthKey(effectiveNow);
 
     final allEvents = await (_db.select(_db.scanEvents)
           ..orderBy([(t) => OrderingTerm.desc(t.scannedAt)]))
@@ -119,9 +148,8 @@ class ScanAnalyticsService {
     for (final ev in accepted) {
       final dt = DateTime.tryParse(ev.scannedAt);
       if (dt != null) {
-        final evIst = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
-        final evDay = '${evIst.year}-${evIst.month.toString().padLeft(2, '0')}-${evIst.day.toString().padLeft(2, '0')}';
-        final evMonth = '${evIst.year}-${evIst.month.toString().padLeft(2, '0')}';
+        final evDay = istDayKey(dt);
+        final evMonth = istMonthKey(dt);
         if (evDay == dayPrefix) todayCount++;
         if (evMonth == monthPrefix) {
           monthlyCount++;
@@ -141,6 +169,8 @@ class ScanAnalyticsService {
       uniquePartsMonth: uniquePartsMonth.length,
       pendingUploadCount: pendingCount,
       recentScans: filtered.take(10).toList(),
+      dayKey: dayPrefix,
+      monthKey: monthPrefix,
     );
   }
 
@@ -201,9 +231,14 @@ class ScanAnalyticsService {
   }
 }
 
+final scanStatsEpochProvider = StateProvider<int>((ref) => 0);
+
 final scanAnalyticsServiceProvider = Provider<ScanAnalyticsService>((ref) {
   return ScanAnalyticsService(
     ref.watch(appDatabaseProvider),
     ref.watch(apiClientProvider),
+    onStatsChanged: () {
+      ref.read(scanStatsEpochProvider.notifier).state++;
+    },
   );
 });

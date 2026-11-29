@@ -54,7 +54,7 @@ class ApiClient {
       onRequest: (options, handler) async {
         _lastApiActivityAt = DateTime.now();
         final token = await _storage.getToken();
-        if (token != null) {
+        if (token != null && token.isNotEmpty) {
           options.headers['Authorization'] = 'Bearer $token';
         }
         options.headers['X-Client-Platform'] = Platform.isAndroid ? 'Android' : 'iOS';
@@ -70,13 +70,53 @@ class ApiClient {
     );
   }
 
+  String _extractHttpErrorMessage(int status, dynamic data, int? retryAfter) {
+    if (data is Map) {
+      final rawMsg = data['message']?.toString().trim();
+      final rawErrors = data['errors'];
+      if (rawMsg != null && rawMsg.isNotEmpty) {
+        if (status == 429 && retryAfter != null && retryAfter > 0 && !rawMsg.contains('$retryAfter')) {
+          return '$rawMsg (retry in ${retryAfter}s)';
+        }
+        return rawMsg;
+      }
+      if (rawErrors is List && rawErrors.isNotEmpty) {
+        return rawErrors.first.toString();
+      }
+    }
+
+    if (status == 429) {
+      final wait = (retryAfter != null && retryAfter > 0) ? ' Please wait ${retryAfter}s and try again.' : ' Please wait a few minutes and try again.';
+      return 'Too many attempts.$wait';
+    }
+    if (status == 401) {
+      return 'Invalid credentials or expired session.';
+    }
+    if (status == 403) {
+      return 'Access denied. Contact your administrator.';
+    }
+    if (status >= 500) {
+      return 'Server is temporarily unavailable (waking up). Please retry in a few seconds.';
+    }
+    if (data is String && data.trim().isNotEmpty && !data.trimLeft().startsWith('<')) {
+      return data.trim();
+    }
+    return AppStrings.error;
+  }
+
   InterceptorsWrapper _errorInterceptor() {
     return InterceptorsWrapper(
       onError: (error, handler) {
         if (error.response != null) {
           final status = error.response!.statusCode ?? 500;
           final data = error.response!.data;
-          if (status == 401 && onUnauthenticated != null) {
+          final reqPath = error.requestOptions.path;
+          final hadAuthHeader = (error.requestOptions.headers['Authorization']?.toString().isNotEmpty ?? false);
+
+          // Only treat 401 as an expired-session event for authenticated non-auth requests.
+          // Never fire on /auth/login (invalid password) or /auth/logout (would loop).
+          final isAuthEndpoint = reqPath.contains('/auth/login') || reqPath.contains('/auth/logout');
+          if (status == 401 && hadAuthHeader && !isAuthEndpoint && onUnauthenticated != null) {
             onUnauthenticated!();
           }
 
@@ -86,12 +126,19 @@ class ApiClient {
             retryAfter = int.tryParse(headerVal.trim());
           }
 
+          final errorsList = (data is Map && data['errors'] is List)
+              ? List<String>.from((data['errors'] as List).map((e) => e.toString()))
+              : <String>[];
+
           handler.reject(error.copyWith(
             error: ApiException(
-              message: data is Map<String, dynamic> ? (data['message'] ?? AppStrings.error) : 'Unauthorized or Invalid Token',
-              errorCode: data is Map<String, dynamic> ? (data['error_code'] ?? 'INTERNAL_ERROR') : 'UNAUTHORIZED',
+              message: _extractHttpErrorMessage(status, data, retryAfter),
+              errorCode: (data is Map ? data['error_code']?.toString() : null) ??
+                  (status == 429
+                      ? 'RATE_LIMITED'
+                      : (status == 401 ? 'UNAUTHORIZED' : 'INTERNAL_ERROR')),
               statusCode: status,
-              errors: data is Map<String, dynamic> ? List<String>.from(data['errors'] ?? []) : [],
+              errors: errorsList,
               retryAfterSeconds: retryAfter,
             ),
           ));
@@ -105,13 +152,13 @@ class ApiClient {
           message = 'Server is waking up (cold start). Please wait a moment and retry.';
           code = 'CONNECTION_TIMEOUT';
         } else if (error.type == DioExceptionType.sendTimeout) {
-          message = 'Upload timed out. Please check your internet speed and retry.';
+          message = 'Request timed out while sending data. Check your internet speed and retry.';
           code = 'SEND_TIMEOUT';
         } else if (error.type == DioExceptionType.receiveTimeout) {
-          message = 'Server took too long to process the data. Please try again.';
+          message = 'Server took too long to respond. Please try again.';
           code = 'RECEIVE_TIMEOUT';
         } else if (error.type == DioExceptionType.connectionError) {
-          message = 'Cannot connect to server. Working offline cleanly.';
+          message = 'Cannot reach the server. Please check your internet connection and try again.';
           code = 'CONNECTION_ERROR';
         }
 
@@ -179,7 +226,7 @@ class ApiClient {
 
 final unauthenticatedEventProvider = StateProvider<bool>((ref) => false);
 
-@riverpod
+@Riverpod(keepAlive: true)
 ApiClient apiClient(Ref ref) {
   final storage = ref.watch(secureStorageProvider);
   return ApiClient(storage, onUnauthenticated: () {

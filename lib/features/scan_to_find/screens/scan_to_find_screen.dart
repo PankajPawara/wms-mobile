@@ -530,40 +530,34 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
   @override
   Widget build(BuildContext context) {
 
-    // If this screen was pushed onto the stack (e.g. from home screen Manual
-    // Search button), the system back gesture / button should simply pop it.
-    // Only intercept back when it is the shell-tab root (cannot pop).
     final canPop = context.canPop();
+    final content = ColoredBox(
+      color: (_state == _ScanState.scanning || _state == _ScanState.searching) &&
+              !_isManualMode
+          ? Colors.black
+          : Theme.of(context).colorScheme.surface,
+      child: _isManualMode && _state == _ScanState.scanning
+          ? _buildManualSearch(canPop)
+          : switch (_state) {
+              _ScanState.scanning => _buildScanning(),
+              _ScanState.searching => _buildSearching(),
+              _ScanState.found => _buildFound(),
+              _ScanState.notFound => _buildNotFound(),
+              _ScanState.multipleLocations => _buildMultipleLocations(),
+            },
+    );
+
+    if (_state == _ScanState.scanning) {
+      return content;
+    }
+
     return PopScope(
-      canPop: canPop,
+      canPop: false,
       onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return; // System already popped — nothing to do
-        // canPop=false means we're at the shell-tab root (no parent to pop to)
-        if (_state != _ScanState.scanning) {
-          _scanAnother();
-        } else {
-          context.go('/home');
-        }
+        if (didPop) return;
+        _scanAnother();
       },
-      child: Scaffold(
-        backgroundColor:
-            (_state == _ScanState.scanning || _state == _ScanState.searching) &&
-                    !_isManualMode
-                ? Colors.black
-                : Theme.of(context).colorScheme.surface,
-        body: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 300),
-          child: _isManualMode && _state == _ScanState.scanning
-              ? _buildManualSearch(canPop)
-              : switch (_state) {
-                  _ScanState.scanning => _buildScanning(),
-                  _ScanState.searching => _buildSearching(),
-                  _ScanState.found => _buildFound(),
-                  _ScanState.notFound => _buildNotFound(),
-                  _ScanState.multipleLocations => _buildMultipleLocations(),
-                },
-        ),
-      ),
+      child: content,
     );
   }
 
@@ -799,23 +793,6 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
       key: const ValueKey('searching'),
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Row(
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.arrow_back_ios_new_rounded,
-                      color: Colors.white),
-                  onPressed: _scanAnother,
-                ),
-                const Text('Scan To Find',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600)),
-              ],
-            ),
-          ),
           const Spacer(),
           ScaleTransition(
             scale: _pulseAnimation,
@@ -857,9 +834,10 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
 
   Widget _buildFound() {
     final product = _foundProduct!;
-    return Scaffold(
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
       key: const ValueKey('found'),
-      body: Column(
+      child: Column(
         children: [
           Expanded(
           child: SingleChildScrollView(
@@ -872,7 +850,7 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
                     padding:
                         const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFDCFCE7),
+                      color: AppColors.adaptiveTint(context, const Color(0xFFDCFCE7), AppColors.success),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(color: AppColors.success),
                     ),
@@ -962,23 +940,28 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: AppColors.primaryLight.withValues(alpha: 0.5),
+                    color: AppColors.adaptiveTint(
+                      context,
+                      AppColors.primaryLight.withValues(alpha: 0.5),
+                      AppColors.primary,
+                      darkAlpha: 0.16,
+                    ),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.primaryLight),
+                    border: Border.all(color: AppColors.adaptivePrimary(context).withValues(alpha: 0.35)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Location Details',
+                      Text('Location Details',
                           style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.bold,
-                              color: AppColors.primary)),
+                              color: AppColors.adaptivePrimary(context))),
                       const SizedBox(height: 12),
                       Row(
                         children: [
-                          const Icon(Icons.location_on_rounded,
-                              color: AppColors.primary, size: 20),
+                          Icon(Icons.location_on_rounded,
+                              color: AppColors.adaptivePrimary(context), size: 20),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Column(
@@ -1083,9 +1066,10 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
   }
 
   Widget _buildNotFound() {
-    return Scaffold(
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
       key: const ValueKey('not_found'),
-      body: Column(
+      child: Column(
         children: [
           Expanded(
             child: Column(
@@ -1169,9 +1153,10 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
               'partNo': m.partNo,
             })
         .toList();
-    return Scaffold(
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
       key: const ValueKey('multiple'),
-      body: Column(
+      child: Column(
         children: [
           Expanded(
           child: SingleChildScrollView(
@@ -1184,7 +1169,7 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
                     padding:
                         const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFEF3C7),
+                      color: AppColors.adaptiveTint(context, const Color(0xFFFEF3C7), AppColors.warning),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: const Row(
@@ -1344,6 +1329,7 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
     }
     
     List<InventoryData> results = await selectStmt.get();
+    if (_isDisposed || !mounted) return;
 
     setState(() {
       _manualSearchResults = results;
@@ -1358,6 +1344,7 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
 
     try {
       final image = await _scannerKey.currentState?.takePicture();
+      if (_isDisposed || !mounted) return;
       if (image == null) {
         setState(() {
           _isDetecting = false;
@@ -1370,7 +1357,8 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
       final autoProcess = settings.firstWhere((e) => e.key == 'ocr_auto_trigger', orElse: () => const AppSetting(key: 'ocr_auto_trigger', value: 'true')).value == 'true';
 
       if (!autoProcess) {
-        if (mounted) setState(() { _isDetecting = false; });
+        if (_isDisposed || !mounted) return;
+        setState(() { _isDetecting = false; });
         final confirm = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -1453,6 +1441,7 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
   }
 
   void _showScanFailedDialog() {
+    if (_isDisposed || !mounted) return;
     ScanFeedback.triggerError(ref);
     showDialog(
       context: context,
@@ -1498,6 +1487,7 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
     final autoProcess = settings.firstWhere((e) => e.key == 'ocr_auto_trigger', orElse: () => const AppSetting(key: 'ocr_auto_trigger', value: 'true')).value == 'true';
 
     if (!autoProcess) {
+      if (_isDisposed || !mounted) return;
       final confirm = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -1529,6 +1519,7 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
       if (confirm != true) return;
     }
 
+    if (_isDisposed || !mounted) return;
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -1597,10 +1588,10 @@ class _ScanToFindScreenState extends ConsumerState<ScanToFindScreen>
   }
 
   Widget _buildManualSearch([bool pushedFromOutside = false]) {
-    return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surface,
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
       key: const ValueKey('manual_search'),
-      body: Column(
+      child: Column(
         children: [
           const SizedBox(height: 16), // A little spacing since we removed the row
           AdvancedSearchBar(

@@ -11,6 +11,7 @@ import '../../../core/constants/app_dimensions.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../../core/providers/page_cache_provider.dart';
 import '../../../core/services/parts_master_service.dart';
 import '../../../features/auth/providers/auth_provider.dart';
 import '../../../shared/widgets/advanced_search_bar.dart';
@@ -48,7 +49,26 @@ class _PartsMasterScreenState extends ConsumerState<PartsMasterScreen> {
     super.initState();
     final db = ref.read(appDatabaseProvider);
     _service = PartsMasterService(db);
-    _loadPage(resetPage: true);
+    final cached = ref.read(partsMasterCacheProvider);
+    if (cached != null &&
+        cached.matches(
+          page: _page,
+          query: _searchCtrl.text.trim(),
+          searchField: _searchByField,
+          sortField: _sortField,
+          sortOrder: _sortOrder,
+        )) {
+      _items = cached.items;
+      _total = cached.total;
+      _totalPages = cached.totalPages;
+      _isOfflineFallback = cached.isOfflineFallback;
+      _isLoading = false;
+      if (DateTime.now().difference(cached.syncedAt) >= const Duration(minutes: 3)) {
+        _loadPage(silent: true);
+      }
+    } else {
+      _loadPage(resetPage: true);
+    }
     _searchCtrl.addListener(_onSearchChanged);
   }
 
@@ -83,15 +103,22 @@ class _PartsMasterScreenState extends ConsumerState<PartsMasterScreen> {
     };
   }
 
-  Future<void> _loadPage({bool resetPage = false}) async {
+  Future<void> _loadPage({bool resetPage = false, bool silent = false}) async {
     if (resetPage) _page = 1;
-    if (mounted) {
-      setState(() {
-        _isLoading = true;
-      });
+    final query = _searchCtrl.text.trim();
+
+    if (!silent) {
+      // Populate immediately from local SQLite before hitting network so tab switches feel instant.
+      if (_items.isEmpty) {
+        await _loadLocalFallback(query, markOfflineBadge: false);
+      }
+      if (mounted && _items.isEmpty) {
+        setState(() {
+          _isLoading = true;
+        });
+      }
     }
 
-    final query = _searchCtrl.text.trim();
     final api = ref.read(apiClientProvider);
     final db = ref.read(appDatabaseProvider);
 
@@ -161,6 +188,19 @@ class _PartsMasterScreenState extends ConsumerState<PartsMasterScreen> {
         );
       }
 
+      ref.read(partsMasterCacheProvider.notifier).state = PartsMasterPageCache(
+        items: parsed,
+        page: _page,
+        total: total,
+        totalPages: totalPages,
+        query: query,
+        searchField: _searchByField,
+        sortField: _sortField,
+        sortOrder: _sortOrder,
+        isOfflineFallback: false,
+        syncedAt: DateTime.now(),
+      );
+
       if (!mounted) return;
       setState(() {
         _items = parsed;
@@ -175,7 +215,7 @@ class _PartsMasterScreenState extends ConsumerState<PartsMasterScreen> {
     }
   }
 
-  Future<void> _loadLocalFallback(String query) async {
+  Future<void> _loadLocalFallback(String query, {bool markOfflineBadge = true}) async {
     final db = ref.read(appDatabaseProvider);
     final qLower = query.toLowerCase();
 
@@ -242,7 +282,7 @@ class _PartsMasterScreenState extends ConsumerState<PartsMasterScreen> {
       _total = localPm.length;
       _totalPages = 1;
       _page = 1;
-      _isOfflineFallback = true;
+      _isOfflineFallback = markOfflineBadge;
       _isLoading = false;
     });
   }
@@ -278,7 +318,7 @@ class _PartsMasterScreenState extends ConsumerState<PartsMasterScreen> {
                   width: 40,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: AppColors.border,
+                    color: Theme.of(ctx).colorScheme.outlineVariant,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),

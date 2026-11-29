@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/providers/page_cache_provider.dart';
 import '../../../core/storage/secure_storage.dart';
 import '../models/user_model.dart';
 import '../repositories/auth_repository.dart';
@@ -31,20 +33,24 @@ class AuthState {
     UserModel? user,
     bool? isFirstLogin,
     String? error,
+    bool clearError = false,
     bool? isLoading,
   }) {
     return AuthState(
       status: status ?? this.status,
       user: user ?? this.user,
       isFirstLogin: isFirstLogin ?? this.isFirstLogin,
-      error: error,
+      error: clearError ? null : (error ?? this.error),
       isLoading: isLoading ?? this.isLoading,
     );
   }
 }
 
-@riverpod
+@Riverpod(keepAlive: true)
 class AuthNotifier extends _$AuthNotifier {
+  bool _hasExplicitAuthAction = false;
+  bool _isLoggingOut = false;
+
   @override
   AuthState build() {
     _checkAuthStatus();
@@ -54,10 +60,13 @@ class AuthNotifier extends _$AuthNotifier {
   Future<void> _checkAuthStatus() async {
     final storage = ref.read(secureStorageProvider);
     final isLoggedIn = await storage.isLoggedIn();
+    if (_hasExplicitAuthAction) return;
+
     if (isLoggedIn) {
       final cachedUser = await storage.getUser();
+      if (_hasExplicitAuthAction) return;
+
       if (cachedUser['id'] != null) {
-        // ── Token still valid — restore session ────────────────────────────
         final user = UserModel(
           id: cachedUser['id']!,
           employeeId: cachedUser['employeeId'] ?? '',
@@ -78,7 +87,10 @@ class AuthNotifier extends _$AuthNotifier {
         return;
       }
     }
-    state = const AuthState(status: AuthStatus.unauthenticated);
+
+    if (!_hasExplicitAuthAction) {
+      state = const AuthState(status: AuthStatus.unauthenticated);
+    }
   }
 
   Future<void> refreshUser() => _updateUserFromServerQuietly();
@@ -86,25 +98,50 @@ class AuthNotifier extends _$AuthNotifier {
   Future<void> _updateUserFromServerQuietly() async {
     try {
       final user = await ref.read(authRepositoryProvider).getMe();
-      state = AuthState(
-        status: AuthStatus.authenticated,
-        user: user,
-        isFirstLogin: user.isFirstLogin,
-      );
-    } catch (e) {
-      // On a network error, keep existing cached state — don't log out.
-      // On a 401 from the server, the ApiClient will fire onUnauthenticated
-      // which sets unauthenticatedEventProvider = true. The router will then
-      // show the session expired sheet rather than silently logging out.
+      if (state.status == AuthStatus.authenticated) {
+        state = AuthState(
+          status: AuthStatus.authenticated,
+          user: user,
+          isFirstLogin: user.isFirstLogin,
+        );
+      }
+    } catch (_) {
+      // On network errors keep cached user; true session expiry (401) is
+      // handled cleanly through unauthenticatedEventProvider -> handleSessionExpired().
     }
   }
 
+  String _formatError(Object e) {
+    if (e is ApiException) {
+      return e.message;
+    }
+    if (e is DioException) {
+      if (e.error is ApiException) {
+        return (e.error as ApiException).message;
+      }
+      final data = e.response?.data;
+      if (data is Map && data['message'] != null) {
+        return data['message'].toString();
+      }
+      return e.message ?? 'Network error. Please try again.';
+    }
+    final text = e.toString().replaceFirst('Exception: ', '').trim();
+    return text.isNotEmpty ? text : 'Login failed. Please try again.';
+  }
+
   Future<bool> login(String employeeId, String password) async {
-    state = state.copyWith(isLoading: true, error: null);
+    _hasExplicitAuthAction = true;
+    ref.read(unauthenticatedEventProvider.notifier).state = false;
+    state = state.copyWith(isLoading: true, clearError: true);
+
     try {
       final result = await ref
           .read(authRepositoryProvider)
           .login(employeeId, password);
+      try {
+        await ref.read(secureStorageProvider).clearPendingResetRequest();
+      } catch (_) {}
+      ref.read(unauthenticatedEventProvider.notifier).state = false;
       state = AuthState(
         status: AuthStatus.authenticated,
         user: result.user,
@@ -113,51 +150,59 @@ class AuthNotifier extends _$AuthNotifier {
       );
       return true;
     } catch (e) {
-      String errorMessage = e.toString();
-      if (e is ApiException) {
-        errorMessage = e.message;
-      } else if (e.runtimeType.toString() == 'DioException') {
-        dynamic dioError = e;
-        if (dioError.error is ApiException) {
-          errorMessage = (dioError.error as ApiException).message;
-        } else if (dioError.response?.data != null && dioError.response?.data['message'] != null) {
-          errorMessage = dioError.response!.data['message'];
-        }
-      }
-      state = state.copyWith(isLoading: false, error: errorMessage);
+      state = state.copyWith(
+        status: AuthStatus.unauthenticated,
+        isLoading: false,
+        error: _formatError(e),
+      );
       return false;
+    }
+  }
+
+  void clearError() {
+    if (state.error != null) {
+      state = state.copyWith(clearError: true);
     }
   }
 
   Future<bool> changePassword(
       String currentPassword, String newPassword) async {
-    state = state.copyWith(isLoading: true, error: null);
+    state = state.copyWith(isLoading: true, clearError: true);
     try {
       await ref
           .read(authRepositoryProvider)
           .changePassword(currentPassword, newPassword);
-      state = state.copyWith(isLoading: false, isFirstLogin: false);
+      state = state.copyWith(isLoading: false, isFirstLogin: false, clearError: true);
       return true;
     } catch (e) {
-      String errorMessage = e.toString();
-      if (e is ApiException) {
-        errorMessage = e.message;
-      } else if (e.runtimeType.toString() == 'DioException') {
-        dynamic dioError = e;
-        if (dioError.error is ApiException) {
-          errorMessage = (dioError.error as ApiException).message;
-        } else if (dioError.response?.data != null && dioError.response?.data['message'] != null) {
-          errorMessage = dioError.response!.data['message'];
-        }
-      }
-      state = state.copyWith(isLoading: false, error: errorMessage);
+      state = state.copyWith(isLoading: false, error: _formatError(e));
       return false;
     }
   }
 
+  Future<void> handleSessionExpired() async {
+    if (_isLoggingOut || state.status != AuthStatus.authenticated) {
+      ref.read(unauthenticatedEventProvider.notifier).state = false;
+      return;
+    }
+    await logout(sessionExpiredMessage: 'Your session has expired. Please sign in again.');
+  }
 
-  Future<void> logout() async {
-    await ref.read(authRepositoryProvider).logout();
-    state = const AuthState(status: AuthStatus.unauthenticated);
+  Future<void> logout({String? sessionExpiredMessage}) async {
+    if (_isLoggingOut) return;
+    _isLoggingOut = true;
+    _hasExplicitAuthAction = true;
+    try {
+      ref.read(unauthenticatedEventProvider.notifier).state = false;
+      await ref.read(authRepositoryProvider).logout();
+    } finally {
+      clearAllPageCaches(ref);
+      ref.read(unauthenticatedEventProvider.notifier).state = false;
+      state = AuthState(
+        status: AuthStatus.unauthenticated,
+        error: sessionExpiredMessage,
+      );
+      _isLoggingOut = false;
+    }
   }
 }

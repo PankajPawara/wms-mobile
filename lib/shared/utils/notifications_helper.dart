@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../../core/constants/app_colors.dart';
-import '../../features/notifications/providers/notification_provider.dart';
 import '../../features/auth/providers/auth_provider.dart';
+import '../../features/notifications/providers/notification_provider.dart';
 import '../../features/settings/repositories/inventory_repository.dart';
 import '../widgets/sync_progress_dialog.dart';
+import 'communication_styles.dart';
 
 void showNotificationsDialog(BuildContext context, WidgetRef ref) {
+  final router = GoRouter.maybeOf(context);
 
   showModalBottomSheet(
     context: context,
@@ -18,10 +21,11 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
         minChildSize: 0.5,
         maxChildSize: 0.95,
         builder: (context, scrollController) {
+          final colorScheme = Theme.of(context).colorScheme;
           return Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.only(
+            decoration: BoxDecoration(
+              color: colorScheme.surface,
+              borderRadius: const BorderRadius.only(
                 topLeft: Radius.circular(24),
                 topRight: Radius.circular(24),
               ),
@@ -35,25 +39,47 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                   children: [
                     // Header
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+                      padding: const EdgeInsets.fromLTRB(20, 14, 10, 8),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                                                    const Text(
-                            'Notifications',
-                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF111827)),
+                          Expanded(
+                            child: Text(
+                              'Notifications',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: colorScheme.onSurface,
+                              ),
+                            ),
                           ),
-                          Row(
-                            children: [
-                              TextButton(
-                                onPressed: () => ref.read(notificationNotifierProvider.notifier).markAllAsRead(),
-                                child: const Text('Mark all as read', style: TextStyle(fontSize: 12)),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.close_rounded),
-                                onPressed: () => Navigator.of(sheetContext).pop(),
-                              ),
-                            ],
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () {
+                              Navigator.of(sheetContext).pop();
+                              router?.go('/notices');
+                            },
+                            child: const Text('Center', style: TextStyle(fontSize: 12)),
+                          ),
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () => ref.read(notificationNotifierProvider.notifier).markAllAsRead(),
+                            child: const Text('Mark all read', style: TextStyle(fontSize: 12)),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded),
+                            padding: const EdgeInsets.all(6),
+                            constraints: const BoxConstraints(),
+                            onPressed: () => Navigator.of(sheetContext).pop(),
                           ),
                         ],
                       ),
@@ -67,13 +93,13 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                         error: (err, stack) => Center(child: Text('Error: $err')),
                         data: (items) {
                           if (items.isEmpty) {
-                            return const Center(
+                            return Center(
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(Icons.notifications_off_outlined, size: 48, color: Colors.grey),
-                                  SizedBox(height: 12),
-                                  Text('No notifications yet', style: TextStyle(color: Colors.grey)),
+                                  Icon(Icons.notifications_off_outlined, size: 48, color: colorScheme.onSurfaceVariant),
+                                  const SizedBox(height: 12),
+                                  Text('No notifications yet', style: TextStyle(color: colorScheme.onSurfaceVariant)),
                                 ],
                               ),
                             );
@@ -86,6 +112,10 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                             itemBuilder: (context, index) {
                               final item = items[index];
                               final isPasswordRequest = item.type == 'PASSWORD_RESET_REQUEST';
+                              final isPasswordApproved = item.type == 'PASSWORD_RESET_APPROVED';
+                              final isPasswordRejected = item.type == 'PASSWORD_RESET_REJECTED';
+                              final catStyle = CommunicationStyles.category(item.metadata['category']?.toString());
+                              final prioStyle = CommunicationStyles.priority(item.metadata['priority']?.toString());
 
                               return InkWell(
                                 onTap: () async {
@@ -142,22 +172,36 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                                         );
                                       }
                                     }
+                                  } else if (!(isPasswordRequest && !item.isActioned && isAdmin)) {
+                                    if (sheetContext.mounted) {
+                                      Navigator.of(sheetContext).pop();
+                                    }
+                                    router?.go('/notices');
                                   }
                                 },
                                 borderRadius: BorderRadius.circular(12),
                                 child: Container(
                                   padding: const EdgeInsets.all(14),
                                   decoration: BoxDecoration(
-                                    color: item.isRead ? Colors.white : const Color(0xFFF5F3FF),
+                                    color: item.isRead
+                                        ? colorScheme.surfaceContainerLow
+                                        : AppColors.adaptiveTint(
+                                            context,
+                                            const Color(0xFFF5F3FF),
+                                            AppColors.primary,
+                                            darkAlpha: 0.16,
+                                          ),
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
-                                      color: item.isRead ? const Color(0xFFE5E7EB) : const Color(0xFFDDD6FE),
+                                      color: item.isRead
+                                          ? colorScheme.outlineVariant
+                                          : AppColors.adaptivePrimary(context).withValues(alpha: 0.4),
                                     ),
                                   ),
                                   child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                                                        Row(
+                                    Row(
                                       children: [
                                         if (!item.isRead)
                                           Container(
@@ -167,39 +211,57 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                                             decoration: const BoxDecoration(color: Color(0xFFEF4444), shape: BoxShape.circle),
                                           ),
                                         Icon(
-                                          isPasswordRequest
+                                          (isPasswordRequest || isPasswordApproved)
                                               ? Icons.lock_reset_rounded
-                                              : (item.type == 'APP_UPDATE' || item.type == 'INVENTORY_UPDATE')
-                                                  ? Icons.system_update_rounded
-                                                  : item.type == 'LOCATION_UPDATE'
-                                                      ? Icons.location_on_outlined
-                                                      : item.type == 'ANNOUNCEMENT'
-                                                          ? Icons.campaign_rounded
-                                                          : Icons.info_outline_rounded,
+                                              : isPasswordRejected
+                                                  ? Icons.cancel_outlined
+                                                  : catStyle.icon,
                                           color: isPasswordRequest
-                                              ? AppColors.primary
-                                              : (item.type == 'APP_UPDATE' || item.type == 'INVENTORY_UPDATE')
-                                                  ? const Color(0xFFD97706)
-                                                  : item.type == 'LOCATION_UPDATE'
-                                                      ? AppColors.success
-                                                      : item.type == 'ANNOUNCEMENT'
-                                                          ? AppColors.primaryMid
-                                                          : const Color(0xFF0EA5E9),
+                                              ? AppColors.adaptivePrimary(context)
+                                              : isPasswordApproved
+                                                  ? AppColors.success
+                                                  : isPasswordRejected
+                                                      ? colorScheme.error
+                                                      : catStyle.color,
                                           size: 20,
                                         ),
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.adaptiveTint(context, catStyle.lightBg, catStyle.color),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            catStyle.label,
+                                            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: catStyle.color),
+                                          ),
+                                        ),
+                                        if (prioStyle.key == 'high' || prioStyle.key == 'urgent') ...[
+                                          const SizedBox(width: 4),
+                                          Icon(prioStyle.icon, size: 13, color: prioStyle.color),
+                                        ],
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: Text(
                                             item.title,
-                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF111827)),
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 14,
+                                              color: colorScheme.onSurface,
+                                            ),
                                           ),
                                         ),
                                         Text(
                                           _formatTime(item.createdAt),
-                                          style: const TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
+                                          style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant),
                                         ),
                                         IconButton(
-                                          icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.grey),
+                                          icon: Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 18,
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
                                           constraints: const BoxConstraints(),
                                           padding: const EdgeInsets.only(left: 8),
                                           onPressed: () => ref.read(notificationNotifierProvider.notifier).deleteNotification(item.id),
@@ -209,7 +271,7 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                                     const SizedBox(height: 6),
                                     Text(
                                       item.message,
-                                      style: const TextStyle(fontSize: 13, color: Color(0xFF4B5563), height: 1.4),
+                                      style: TextStyle(fontSize: 13, color: colorScheme.onSurfaceVariant, height: 1.4),
                                     ),
                                     if (isPasswordRequest && !item.isActioned && isAdmin) ...[
                                       const SizedBox(height: 12),
@@ -219,34 +281,70 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                                           _ActionButton(
                                             label: 'Reject',
                                             isOutline: true,
-                                            onTap: () => ref
-                                                .read(notificationNotifierProvider.notifier)
-                                                .actionResetRequest(item.id, 'reject'),
+                                            onTap: () async {
+                                              final ok = await ref
+                                                  .read(notificationNotifierProvider.notifier)
+                                                  .actionResetRequest(item.id, 'reject');
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context)
+                                                  ..hideCurrentSnackBar()
+                                                  ..showSnackBar(
+                                                    SnackBar(
+                                                      duration: const Duration(seconds: 3),
+                                                      content: Text(
+                                                        ok
+                                                            ? 'Password reset request rejected.'
+                                                            : 'Failed to process request.',
+                                                      ),
+                                                      backgroundColor: ok ? AppColors.warning : AppColors.danger,
+                                                    ),
+                                                  );
+                                              }
+                                              return ok;
+                                            },
                                           ),
                                           const SizedBox(width: 8),
                                           _ActionButton(
                                             label: 'Approve',
                                             isOutline: false,
-                                            onTap: () => ref
-                                                .read(notificationNotifierProvider.notifier)
-                                                .actionResetRequest(item.id, 'approve'),
+                                            onTap: () async {
+                                              final ok = await ref
+                                                  .read(notificationNotifierProvider.notifier)
+                                                  .actionResetRequest(item.id, 'approve');
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context)
+                                                  ..hideCurrentSnackBar()
+                                                  ..showSnackBar(
+                                                    SnackBar(
+                                                      duration: const Duration(seconds: 3),
+                                                      content: Text(
+                                                        ok
+                                                            ? 'Password reset approved and user notified.'
+                                                            : 'Failed to approve request.',
+                                                      ),
+                                                      backgroundColor: ok ? AppColors.success : AppColors.danger,
+                                                    ),
+                                                  );
+                                              }
+                                              return ok;
+                                            },
                                           ),
                                         ],
                                       ),
-                                    ] else if (isPasswordRequest && item.isActioned) ...[
+                                      ] else if (isPasswordRequest && item.isActioned) ...[
                                       const SizedBox(height: 8),
                                       Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFFE5E7EB),
+                                          color: colorScheme.surfaceContainerHighest,
                                           borderRadius: BorderRadius.circular(6),
                                         ),
-                                        child: const Text(
-                                          'Resolved',
+                                        child: Text(
+                                          'Resolved (${item.metadata['decision'] == 'rejected' ? 'Rejected' : 'Approved'})',
                                           style: TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.bold,
-                                            color: Color(0xFF4B5563),
+                                            color: colorScheme.onSurfaceVariant,
                                           ),
                                         ),
                                       ),
