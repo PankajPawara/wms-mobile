@@ -264,7 +264,25 @@ void showNotificationsDialog(BuildContext context, WidgetRef ref) {
                                           ),
                                           constraints: const BoxConstraints(),
                                           padding: const EdgeInsets.only(left: 8),
-                                          onPressed: () => ref.read(notificationNotifierProvider.notifier).deleteNotification(item.id),
+                                          onPressed: () async {
+                                            final ok = await ref
+                                                .read(notificationNotifierProvider.notifier)
+                                                .deleteNotification(
+                                                  item.id,
+                                                  source: item.metadata['source']?.toString(),
+                                                );
+                                            if (!ok && context.mounted) {
+                                              ScaffoldMessenger.of(context)
+                                                ..hideCurrentSnackBar()
+                                                ..showSnackBar(
+                                                  const SnackBar(
+                                                    duration: Duration(seconds: 3),
+                                                    content: Text('Failed to delete notification.'),
+                                                    backgroundColor: AppColors.danger,
+                                                  ),
+                                                );
+                                            }
+                                          },
                                         ),
                                       ],
                                     ),

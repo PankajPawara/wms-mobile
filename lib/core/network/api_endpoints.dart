@@ -52,6 +52,7 @@ class ApiEndpoints {
 
   static const String communications = '/communications';
   static String communicationRead(String source, String id) => '/communications/$source/$id/read';
+  static String communicationDelete(String source, String id) => '/communications/$source/$id';
   static const String communicationsReadBatch = '/communications/read-batch';
   static const String communicationsReadAll = '/communications/read-all';
 

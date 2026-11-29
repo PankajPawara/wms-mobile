@@ -224,14 +224,27 @@ class NotificationNotifier extends _$NotificationNotifier {
     } catch (_) {}
   }
 
-  Future<bool> deleteNotification(String id) async {
+  Future<bool> deleteNotification(String id, {String? source}) async {
+    final previous = state.valueOrNull;
+    String resolvedSource = (source != null && source.isNotEmpty) ? source : 'notification';
+    if (previous != null) {
+      for (final item in previous) {
+        if (item.id == id) {
+          resolvedSource = item.metadata['source']?.toString() ?? resolvedSource;
+          break;
+        }
+      }
+      state = AsyncValue.data(previous.where((e) => e.id != id).toList());
+    }
 
     final client = ref.read(apiClientProvider);
     try {
-      await client.delete('/notifications/$id');
-      await refresh();
+      await client.delete(ApiEndpoints.communicationDelete(resolvedSource, id));
       return true;
     } catch (_) {
+      if (previous != null) {
+        state = AsyncValue.data(previous);
+      }
       return false;
     }
   }
